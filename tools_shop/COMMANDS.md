@@ -192,6 +192,10 @@ python manage.py generate_vapid_keys
 - Ничего в БД и настройках не меняет — только печатает ключи.
 - Запускается один раз: значения `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` копируются в `.env`
   и переиспользуются во всех развёртываниях. Приватный ключ хранится в секрете.
+- Для отправки нужна ещё переменная `VAPID_SUBJECT` с контактом администратора
+  (`mailto:admin@example.com`): при пустом значении любой из трёх переменных push отключается.
+- После смены ключей старые подписки браузеров перестают работать — уведомления нужно
+  заново включить на каждом устройстве.
 
 ## Служебные команды Django
 
@@ -372,11 +376,15 @@ python -m ruff check .
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | подключение к PostgreSQL |
 | `REDIS_HOST`, `REDIS_PORT` | Redis (кэш, django-q, WebSocket-канал) |
 | `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` | домены сайта |
+| `SITE_URL` | публичный адрес сайта для ссылок в письмах |
+| `DEFAULT_FROM_EMAIL`, `MANAGER_NOTIFY_EMAILS` | отправитель и получатели уведомлений |
+| `EMAIL_*` | SMTP-отправка (smtp.bz: `connect.smtp.bz:465`, SSL) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push (см. `generate_vapid_keys`) |
 
-Файл `.env` в git не попадает. При первом клоне репозитория его нужно создать вручную по этой
-таблице: без него не запустится ни Django, ни `docker compose` (он подключает `.env` через
-`env_file`).
+Файл `.env` в git не попадает. При первом клоне репозитория его нужно создать вручную:
+готовый шаблон с серверными значениями лежит в `.env.example` (секретов в нём нет), а
+рабочий локальный вариант — в `.env`. Без `.env` не запустится ни Django, ни `docker compose`
+(он подключает `.env` через `env_file`).
 
 ## См. также
 

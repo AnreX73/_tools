@@ -8,6 +8,7 @@ __pycache__/
 venv/
 ENV/
 .env
+.env.example
 db.sqlite3
 
 # === Статика (Важно для Docker) ===

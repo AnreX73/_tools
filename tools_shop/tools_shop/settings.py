@@ -227,7 +227,7 @@ RU_EMAIL_PATTERN = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.ru$"
 
 # ---- почта и заявки -------------------------------------------------------
 DEFAULT_FROM_EMAIL = config(
-    "DEFAULT_FROM_EMAIL", default="noreply@tools-service.ru"
+    "DEFAULT_FROM_EMAIL", default="noreply@nsk-zip.ru"
 )
 # Адреса менеджеров, которым уходят уведомления о новых заявках.
 MANAGER_NOTIFY_EMAILS = config("MANAGER_NOTIFY_EMAILS", default="", cast=Csv())
