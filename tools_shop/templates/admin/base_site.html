@@ -21,3 +21,10 @@
         <span class="admin-brand-label">Панель управления</span>
     </a>
 {% endblock %}
+
+{% block userlinks %}
+    {% if perms.chat.reply_conversation %}
+        <a href="{% url 'chat:inbox' %}">Чат с клиентами</a> /
+    {% endif %}
+    {{ block.super }}
+{% endblock %}

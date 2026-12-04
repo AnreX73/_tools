@@ -202,6 +202,12 @@ CACHES = {
 }
 
 
+# Чат: сколько секунд без heartbeat считаем посетителя офлайн и через
+# сколько часов без активности диалог закрывается автоматически.
+CHAT_PRESENCE_TIMEOUT = config("CHAT_PRESENCE_TIMEOUT", default=60, cast=int)
+CHAT_IDLE_CLOSE_HOURS = config("CHAT_IDLE_CLOSE_HOURS", default=24, cast=int)
+
+
 Q_CLUSTER = {
     "name": "myshop",
     "workers": 2,

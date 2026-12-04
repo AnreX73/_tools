@@ -10,6 +10,7 @@ from django_q.tasks import async_task
 from pywebpush import WebPushException, webpush
 
 from .models import Message, PushSubscription
+from .services import message_preview
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ def send_message_push(message_id):
         url = f"/chat/operator/{message.conversation_id}/"
     payload = json.dumps({
         "title": "Ответ оператора" if message.is_staff else "Новое сообщение посетителя",
-        "body": message.text[:160],
+        "body": message_preview(message, limit=160),
         "tag": f"chat-{message.conversation_id}",
         "data": {"url": url},
     }, ensure_ascii=False)

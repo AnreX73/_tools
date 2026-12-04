@@ -1,11 +1,67 @@
 {% extends 'shop/base.html' %}
 {% block title %}Диалоги с посетителями{% endblock %}
 {% block content %}
-<h1>Диалоги с посетителями</h1>
-<p>Последние 100 диалогов. Обновите страницу, чтобы увидеть новые обращения.</p>
-<ul>
-{% for conversation in conversations %}
-    <li><a href="{% url 'chat:conversation' conversation.pk %}">{{ conversation }}</a> — {{ conversation.updated_at|date:'d.m.Y H:i' }}</li>
-{% empty %}<li>Обращений пока нет.</li>{% endfor %}
-</ul>
+<div class="chat-inbox-page">
+    <h1>Диалоги с посетителями</h1>
+    <p class="chat-inbox-hint">
+        Новые сообщения приходят в панель «Диалоги» без перезагрузки.
+        Открытые диалоги без активности закрываются автоматически.
+        Сейчас в чате: <strong>{{ online_count }}</strong>.
+    </p>
+
+    <nav class="chat-inbox-tabs" aria-label="Фильтр диалогов">
+        <a href="?status=open" {% if status_filter == 'open' %}class="is-active" aria-current="page"{% endif %}>
+            Открытые <span class="chat-tab-count">{{ open_count }}</span>
+        </a>
+        <a href="?status=closed" {% if status_filter == 'closed' %}class="is-active" aria-current="page"{% endif %}>
+            Закрытые <span class="chat-tab-count">{{ closed_count }}</span>
+        </a>
+        <a href="?status=all" {% if status_filter == 'all' %}class="is-active" aria-current="page"{% endif %}>Все</a>
+    </nav>
+
+    <ul class="chat-inbox-list">
+        {% for conversation in conversations %}
+        <li class="chat-inbox-item{% if conversation.status == 'closed' %} is-closed{% endif %}">
+            <a href="{% url 'chat:conversation' conversation.pk %}">
+                <span class="chat-inbox-client">
+                    <span class="chat-presence-dot {% if conversation.is_visitor_online %}is-online{% else %}is-offline{% endif %}"
+                          title="{% if conversation.is_visitor_online %}Посетитель в чате{% else %}Посетитель не в чате{% endif %}"
+                          aria-hidden="true"></span>
+                    {{ conversation.client_label }}
+                    {% if conversation.user_id %}
+                    <span class="chat-status-badge chat-status-registered">Клиент</span>
+                    {% else %}
+                    <span class="chat-status-badge chat-status-guest">Гость</span>
+                    {% endif %}
+                    {% if conversation.status == 'closed' %}
+                    <span class="chat-status-badge chat-status-closed">Закрыт</span>
+                    {% endif %}
+                </span>
+                {% with last=conversation.messages.last %}
+                    {% if last %}
+                    <span class="chat-inbox-last">
+                        {% if last.is_staff %}Вы: {% endif %}
+                        {% if last.text %}{{ last.text|truncatechars:60 }}{% elif last.audio %}🎤 Голосовое сообщение{% else %}📷 Фото{% endif %}
+                    </span>
+                    {% else %}
+                    <span class="chat-inbox-last">нет сообщений</span>
+                    {% endif %}
+                {% endwith %}
+                <span class="chat-inbox-meta">
+                    {% if conversation.is_visitor_online %}
+                    <span class="chat-inbox-presence is-online">в чате</span>
+                    {% elif conversation.visitor_last_seen %}
+                    <span class="chat-inbox-presence">был(а) {{ conversation.visitor_last_seen|timesince }} назад</span>
+                    {% endif %}
+                    <time datetime="{{ conversation.updated_at|date:'c' }}">{{ conversation.updated_at|date:'d.m.Y H:i' }}</time>
+                </span>
+            </a>
+        </li>
+        {% empty %}
+        <li class="chat-inbox-empty">
+            {% if status_filter == 'closed' %}Закрытых диалогов пока нет.{% else %}Обращений пока нет.{% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+</div>
 {% endblock %}

@@ -1,9 +1,28 @@
 {% extends 'shop/base.html' %}
-{% block title %}{{ conversation }}{% endblock %}
+{% block title %}{{ conversation.client_label }}{% endblock %}
 {% block content %}
-<p><a href="{% url 'chat:inbox' %}">← Все диалоги</a></p>
-<h1>{{ conversation }}</h1>
-<div class="chat-operator" x-data="supportChat" data-socket-path="/ws/chat/operator/{{ conversation.pk }}/" x-init="show()">
-    {% include 'chat/messages.html' %}
+<div class="chat-inbox-page">
+    <p><a class="chat-back-link" href="{% url 'chat:inbox' %}">← Все диалоги</a></p>
+    <h1>{{ conversation.client_label }}
+        <span class="chat-status-badge chat-status-{{ client_status }}">{{ client_status_label }}</span>
+        {% if conversation.status == 'closed' %}
+        <span class="chat-status-badge chat-status-closed">Диалог закрыт</span>
+        {% endif %}
+    </h1>
+    <p class="chat-inbox-hint">
+        {% if conversation.is_visitor_online %}
+        <span class="chat-presence-dot is-online" aria-hidden="true"></span> Посетитель в чате.
+        {% elif conversation.visitor_last_seen %}
+        <span class="chat-presence-dot is-offline" aria-hidden="true"></span>
+        Посетитель не в чате, был(а) {{ conversation.visitor_last_seen|timesince }} назад.
+        Ответ сохранится и появится у него при возвращении.
+        {% else %}
+        <span class="chat-presence-dot is-offline" aria-hidden="true"></span>
+        Посетитель ещё не подключался к чату.
+        {% endif %}
+    </p>
+    <div class="chat-operator" x-data="supportChat('/ws/chat/operator/{{ conversation.pk }}/', '/chat/operator/{{ conversation.pk }}/upload/')" x-init="show()">
+        {% include 'chat/messages.html' with chat_input_id='operator-page-chat-input' %}
+    </div>
 </div>
 {% endblock %}

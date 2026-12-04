@@ -1,9 +1,14 @@
-<div class="support-chat" x-data="supportChat" data-start-url="{% url 'chat:start' %}" @keydown.escape="close()">
+<div class="support-chat" x-data="supportChat('', '/chat/upload/')" data-start-url="{% url 'chat:start' %}" @keydown.escape="close()">
     <section id="support-chat-panel" class="chat-panel" x-show="open" x-cloak x-transition.opacity
              role="region" aria-labelledby="support-chat-title">
         <header class="chat-header">
-            <div><strong id="support-chat-title">Помощь с подбором ЗИП</strong><small>Напишите модель оборудования или артикул</small></div>
-            <button type="button" class="chat-close" @click="close()" aria-label="Закрыть чат">×</button>
+            <div>
+                <strong id="support-chat-title">Помощь с подбором ЗИП</strong>
+                <small>Напишите модель оборудования или артикул</small>
+            </div>
+            <div class="chat-header-actions">
+                <button type="button" class="chat-close" @click="close()" aria-label="Закрыть чат">×</button>
+            </div>
         </header>
         {% include 'chat/messages.html' %}
     </section>

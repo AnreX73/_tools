@@ -4,9 +4,14 @@
             <div>
                 <strong x-show="!selected">Диалоги</strong>
                 <button type="button" class="chat-back" x-show="selected" x-cloak @click="selected = null">← Все диалоги <span class="chat-badge" x-show="awaitingOthers" x-text="awaitingOthers" x-cloak></span></button>
+                <small class="chat-online-count" x-show="!selected && onlineCount" x-cloak
+                       x-text="onlineCount + ' в чате'"></small>
                 <small x-show="!online" x-cloak>Нет связи, переподключаемся…</small>
             </div>
-            <button type="button" class="chat-close" @click="open = false" aria-label="Закрыть">×</button>
+            <div class="chat-header-actions">
+                <a class="chat-open-page" href="{% url 'chat:inbox' %}">Все диалоги</a>
+                <button type="button" class="chat-close" @click="open = false" aria-label="Закрыть">×</button>
+            </div>
         </header>
 
         <ul class="chat-list" x-show="!selected">
@@ -14,10 +19,21 @@
                 <li>
                     <button type="button" class="chat-item" :class="{ 'is-awaiting': !c.last_is_staff }" @click="selected = c.id">
                         <span class="chat-item-top">
-                            <strong x-text="'Диалог ' + c.id.slice(0, 8)"></strong>
+                            <span class="chat-item-name">
+                                <span class="chat-presence-dot"
+                                      :class="c.visitor_online ? 'is-online' : 'is-offline'"
+                                      :title="c.visitor_online ? 'Посетитель в чате' : 'Посетитель не в чате'"
+                                      aria-hidden="true"></span>
+                                <strong x-text="c.client_label"></strong>
+                                <span class="chat-status-badge"
+                                      :class="'chat-status-' + c.client_status"
+                                      x-text="c.client_status_label"></span>
+                            </span>
                             <small x-text="formatTime(c.updated_at)"></small>
                         </span>
                         <span class="chat-item-text" x-text="(c.last_is_staff ? 'Вы: ' : '') + c.last_text"></span>
+                        <small class="chat-item-seen" x-show="!c.visitor_online" x-cloak
+                               x-text="'был(а) ' + formatLastSeen(c.visitor_last_seen)"></small>
                     </button>
                 </li>
             </template>
@@ -25,8 +41,8 @@
         </ul>
 
         <template x-if="selected">
-            <div class="chat-thread" x-data="supportChat('/ws/chat/operator/' + selected + '/')" x-init="show()">
-                {% include 'chat/messages.html' %}
+            <div class="chat-thread" x-data="supportChat('/ws/chat/operator/' + selected + '/', '/chat/operator/' + selected + '/upload/')" x-init="show()">
+                {% include 'chat/messages.html' with chat_input_id='operator-chat-input' %}
             </div>
         </template>
     </section>

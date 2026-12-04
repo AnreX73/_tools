@@ -29,11 +29,12 @@
     <link rel="shortcut icon" type="image/png" href="{% static 'shop/images/favicon-32x32.png' %}" sizes="32x32">
     <link rel="manifest" href="{% static 'manifest.json' %}">
     <meta name="theme-color" content="#2563eb">
+    <meta name="csrf-token" content="{{ csrf_token }}">
     <link rel="apple-touch-icon" href="{% static 'shop/images/pwa-180.png' %}">
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
-    <link rel="stylesheet" href="{% static 'css/chat.css' %}">
+    <link rel="stylesheet" href="{% static 'chat/css/chat.css' %}">
     <link rel="stylesheet" href="{% static 'css/cart.css' %}">
-    <script src="{% static 'js/chat.js' %}" defer></script>
+    <script src="{% static 'chat/js/chat.js' %}" defer></script>
     <script src="{% static 'vendor/htmx.min.js' %}" defer></script>
     <script src="{% static 'js/search.js' %}" defer></script>
     <script src="{% static 'js/cascade.js' %}" defer></script>
