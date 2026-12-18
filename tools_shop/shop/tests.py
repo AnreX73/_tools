@@ -7,25 +7,46 @@
 # Django's dynamic ORM and test-client APIs are not fully represented by the
 # project's pyright stubs.
 # pyright: reportAttributeAccessIssue=false, reportGeneralTypeIssues=false
+import re
 from datetime import date
 from decimal import Decimal
-from io import StringIO
+from io import BytesIO, StringIO
+from zipfile import ZIP_DEFLATED, ZipFile
 
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.http import QueryDict
 from django.test import TestCase
 from django.urls import reverse
+from openpyxl import Workbook, load_workbook
 
 from companies.models import SellerProfile
 
 from . import catalog
 from .models import (
-    Attribute, AttributeOption, Category, CategoryAttribute, Info, InfoSection,
+    Attribute, AttributeOption, Category, CategoryAttribute, Currency, Info, InfoSection,
     PopupNotice, Product, ProductImage,
+)
+from .price_batch import (
+    EXPORT_HEADERS,
+    PriceImportError,
+    build_price_workbook,
+    parse_price,
+)
+from .pricing import (
+    apply_fill_base_prices,
+    apply_recalc,
+    compute_price,
+    derive_base_price,
+    preview_fill_base_prices,
+    preview_recalc,
+    recalculate_category,
 )
 
 T = Attribute.DataType
@@ -824,3 +845,768 @@ class InfoPageTestCase(TestCase):
 
         self.assertEqual(first.slug, "garantiya")
         self.assertEqual(second.slug, "garantiya-2")
+
+
+class PriceBatchAdminTestCase(TestCase):
+    """Пакетное редактирование цен категории через Excel в админке."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.root = Category.objects.add_root(
+            create_kwargs={"name": "Инструмент"}
+        )
+        cls.leaf = Category.objects.add_child(
+            cls.root, create_kwargs={"name": "Свёрла"}
+        )
+        cls.other_leaf = Category.objects.add_child(
+            cls.root, create_kwargs={"name": "Фрезы"}
+        )
+        cls.p1 = cls._product("PB-001", "Сверло 6 мм", cls.leaf, Decimal("100.00"))
+        cls.p2 = cls._product("PB-002", "Сверло 8 мм", cls.leaf, Decimal("250.50"))
+        cls.hidden = cls._product(
+            "PB-003", "Сверло скрытое", cls.leaf, None, is_active=False
+        )
+        cls.foreign = cls._product(
+            "PB-004", "Фреза", cls.other_leaf, Decimal("10.00")
+        )
+        cls.admin_user = get_user_model().objects.create_superuser(
+            username="price-batch-admin",
+            password="test-only",  # noqa: S106
+        )
+
+    @classmethod
+    def _product(cls, sku, name, category, price, is_active=True):
+        return Product.objects.create(
+            sku=sku,
+            name=name,
+            category=category,
+            price=price,
+            is_active=is_active,
+            attributes={},
+        )
+
+    def setUp(self):
+        self.client.force_login(self.admin_user)
+
+    def _url(self, name, *args):
+        return reverse(f"admin:{name}", args=args)
+
+    def _workbook(self, rows, headers=EXPORT_HEADERS):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(list(headers))
+        for row in rows:
+            sheet.append(list(row))
+        buffer = BytesIO()
+        workbook.save(buffer)
+        return buffer.getvalue()
+
+    def _upload(self, content, name="prices.xlsx"):
+        return SimpleUploadedFile(
+            name,
+            content,
+            content_type=(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ),
+        )
+
+    def _preview(self, rows, headers=EXPORT_HEADERS):
+        return self._preview_content(self._workbook(rows, headers))
+
+    def _preview_content(self, content):
+        return self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {
+                "action": "preview",
+                "file": self._upload(content),
+            },
+        )
+
+    def _with_cached(self, content, cells):
+        """
+        Подставляет сохранённые результаты формул в xlsx.
+
+        openpyxl не вычисляет формулы, поэтому для тестов правим XML.
+        cells: {"C2": (значение, тип)}; тип: None, "e" или "str".
+        """
+        with ZipFile(BytesIO(content)) as archive:
+            parts = {name: archive.read(name) for name in archive.namelist()}
+
+        xml = parts["xl/worksheets/sheet1.xml"].decode("utf-8")
+        for ref, (value, cell_type) in cells.items():
+            pattern = re.compile(rf'(<c r="{ref}"[^>]*>)(.*?)(</c>)', re.DOTALL)
+            match = pattern.search(xml)
+            if match is None:
+                raise AssertionError(f"Не найдена ячейка {ref}")
+
+            opening = re.sub(r'\s+t="[^"]*"', "", match.group(1))
+            if cell_type:
+                opening = opening[:-1] + f' t="{cell_type}">'
+            body = re.sub(
+                r"<v\s*/>|<v>.*?</v>",
+                "",
+                match.group(2),
+                flags=re.DOTALL,
+            )
+            body += f"<v>{value}</v>"
+            xml = (
+                f"{xml[:match.start()]}{opening}{body}"
+                f"{match.group(3)}{xml[match.end():]}"
+            )
+
+        parts["xl/worksheets/sheet1.xml"] = xml.encode("utf-8")
+        buffer = BytesIO()
+        with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
+            for name, blob in parts.items():
+                archive.writestr(name, blob)
+        return buffer.getvalue()
+
+    # ---- экспорт ----
+    def test_export_contains_headers_and_products(self):
+        response = self.client.get(
+            self._url("shop_category_price_download", self.leaf.pk)
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        self.assertIn(".xlsx", response["Content-Disposition"])
+
+        workbook = load_workbook(BytesIO(response.content), data_only=True)
+        sheet = workbook.active
+        headers = [
+            sheet.cell(row=1, column=column).value
+            for column in range(1, len(EXPORT_HEADERS) + 1)
+        ]
+        self.assertEqual(headers, list(EXPORT_HEADERS))
+
+        rows = {
+            sheet.cell(row=row_number, column=2).value: sheet.cell(
+                row=row_number, column=3
+            ).value
+            for row_number in range(2, sheet.max_row + 1)
+        }
+        self.assertEqual(rows["PB-001"], 100.0)
+        self.assertEqual(rows["PB-002"], 250.5)
+        self.assertIsNone(rows["PB-003"])
+        self.assertNotIn("PB-004", rows)
+
+    def test_export_uploaded_back_has_no_changes(self):
+        exported = self.client.get(
+            self._url("shop_category_price_download", self.leaf.pk)
+        )
+        response = self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {
+                "action": "preview",
+                "file": self._upload(exported.content),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Цены не изменились")
+        self.assertIsNone(response.context["preview_token"])
+
+    def test_export_for_parent_category_redirects(self):
+        response = self.client.get(
+            self._url("shop_category_price_download", self.root.pk)
+        )
+
+        self.assertEqual(response.status_code, 302)
+
+    # ---- доступ ----
+    def test_page_requires_login(self):
+        self.client.logout()
+
+        response = self.client.get(
+            self._url("shop_category_price_batch", self.leaf.pk)
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/admin/login/", response["Location"])
+
+    def test_view_only_staff_can_download_but_not_upload(self):
+        staff = get_user_model().objects.create_user(
+            username="price-batch-viewer",
+            password="test-only",  # noqa: S106
+            is_staff=True,
+        )
+        staff.user_permissions.add(
+            Permission.objects.get(
+                codename="view_product",
+                content_type__app_label="shop",
+            )
+        )
+        self.client.force_login(staff)
+
+        page = self.client.get(
+            self._url("shop_category_price_batch", self.leaf.pk)
+        )
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Недостаточно прав")
+        self.assertNotContains(page, "Проверить файл")
+
+        response = self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {
+                "action": "preview",
+                "file": self._upload(self._workbook([("Сверло 6 мм", "PB-001", "1")])),
+            },
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_category_change_form_has_price_link(self):
+        response = self.client.get(
+            self._url("shop_category_change", self.leaf.pk)
+        )
+
+        self.assertContains(response, "Цены (Excel)")
+        self.assertContains(
+            response,
+            self._url("shop_category_price_batch", self.leaf.pk),
+        )
+
+    def test_category_changelist_renders_prices_column(self):
+        response = self.client.get(self._url("shop_category_changelist"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Цены")
+
+    def test_parent_category_page_redirects(self):
+        response = self.client.get(
+            self._url("shop_category_price_batch", self.root.pk),
+            follow=True,
+        )
+
+        self.assertContains(response, "только для конечных категорий")
+
+    # ---- предпросмотр и применение ----
+    def test_preview_then_apply_updates_prices_and_updated_at(self):
+        before = self.p1.updated_at
+
+        response = self._preview(
+            [
+                ("Сверло 6 мм", "PB-001", "123,45"),
+                ("Сверло 8 мм", "PB-002", ""),
+                ("Сверло скрытое", "PB-003", "77"),
+            ]
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Применить изменения")
+        token = response.context["preview_token"]
+        self.assertTrue(token)
+
+        self.p1.refresh_from_db()
+        self.p2.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("100.00"))
+        self.assertEqual(self.p2.price, Decimal("250.50"))
+
+        response = self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {"action": "apply", "token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+
+        self.p1.refresh_from_db()
+        self.p2.refresh_from_db()
+        self.hidden.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("123.45"))
+        self.assertEqual(self.p2.price, Decimal("250.50"))
+        self.assertEqual(self.hidden.price, Decimal("77.00"))
+        self.assertFalse(self.hidden.is_active)
+        self.assertGreater(self.p1.updated_at, before)
+        self.assertTrue(
+            LogEntry.objects.filter(
+                object_id=self.leaf.pk,
+                object_repr=str(self.leaf),
+                change_message__contains="Массовое изменение цен",
+            ).exists()
+        )
+
+    def test_blank_and_same_prices_are_not_staged(self):
+        response = self._preview(
+            [
+                ("Сверло 6 мм", "PB-001", ""),
+                ("Сверло 8 мм", "PB-002", "250,50"),
+            ]
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["preview_token"])
+        self.assertContains(response, "Цены не изменились")
+
+    def test_foreign_sku_is_rejected(self):
+        response = self._preview([("Фреза", "PB-004", "20")])
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["preview_token"])
+        self.assertContains(response, "относится к категории")
+        self.foreign.refresh_from_db()
+        self.assertEqual(self.foreign.price, Decimal("10.00"))
+
+    def test_unknown_sku_is_rejected(self):
+        response = self._preview([("Неизвестный", "PB-999", "20")])
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "не найден в базе")
+        self.assertIsNone(response.context["preview_token"])
+
+    def test_negative_price_is_rejected(self):
+        response = self._preview([("Сверло 6 мм", "PB-001", "-5")])
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "не может быть отрицательной")
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("100.00"))
+
+    def test_duplicate_sku_is_rejected(self):
+        response = self._preview(
+            [
+                ("Сверло 6 мм", "PB-001", "1"),
+                ("Сверло 6 мм", "PB-001", "2"),
+            ]
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "артикул уже указан в строке")
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("100.00"))
+
+    def test_reordered_headers_and_aliases_are_supported(self):
+        response = self._preview(
+            [("321,00", "Сверло 6 мм", "PB-001")],
+            headers=("Цена (руб.)", "Название", "Артикул"),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Применить изменения")
+        token = response.context["preview_token"]
+        self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {"action": "apply", "token": token},
+        )
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("321.00"))
+
+    def test_unsupported_extension_is_rejected(self):
+        response = self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {
+                "action": "preview",
+                "file": SimpleUploadedFile("prices.xls", b"not-an-xlsx"),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "формате .xlsx")
+
+    def test_stale_preview_token_does_not_change_prices(self):
+        response = self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {"action": "apply", "token": "stale-token"},
+            follow=True,
+        )
+
+        self.assertContains(response, "Предпросмотр устарел")
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("100.00"))
+
+    def test_cancel_clears_pending_preview(self):
+        response = self._preview([("Сверло 6 мм", "PB-001", "123")])
+        token = response.context["preview_token"]
+
+        response = self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {"action": "cancel", "token": token},
+            follow=True,
+        )
+        self.assertContains(response, "Изменения отменены")
+
+        response = self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {"action": "apply", "token": token},
+            follow=True,
+        )
+        self.assertContains(response, "Предпросмотр устарел")
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("100.00"))
+
+    # ---- формулы и лишние колонки ----
+    def test_formula_price_uses_cached_value_and_rounds(self):
+        content = self._workbook([("Сверло 6 мм", "PB-001", "=100/3")])
+        content = self._with_cached(content, {"C2": ("33.3333333333", None)})
+
+        response = self._preview_content(content)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Применить изменения")
+        self.assertContains(response, "33,33")
+        self.assertContains(response, "округлено")
+        self.assertEqual(response.context["result"].rounded, 1)
+        token = response.context["preview_token"]
+        self.assertTrue(token)
+
+        self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {"action": "apply", "token": token},
+        )
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("33.33"))
+
+    def test_formula_without_cached_value_is_rejected(self):
+        content = self._workbook([("Сверло 6 мм", "PB-001", "=100/3")])
+
+        response = self._preview_content(content)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "формула цены не рассчитана")
+        self.assertIsNone(response.context["preview_token"])
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("100.00"))
+
+    def test_formula_error_is_rejected(self):
+        content = self._workbook([("Сверло 6 мм", "PB-001", "=1/0")])
+        content = self._with_cached(content, {"C2": ("#DIV/0!", "e")})
+
+        response = self._preview_content(content)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "#DIV/0!")
+        self.assertIsNone(response.context["preview_token"])
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("100.00"))
+
+    def test_formula_empty_string_means_no_change(self):
+        content = self._workbook(
+            [("Сверло 6 мм", "PB-001", '=IF(1=1,"","")')]
+        )
+        content = self._with_cached(content, {"C2": ("", "str")})
+
+        response = self._preview_content(content)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "вернула пустое значение")
+        self.assertContains(response, "Цены не изменились")
+        self.assertIsNone(response.context["preview_token"])
+
+    def test_sku_formula_without_cached_value_is_rejected(self):
+        content = self._workbook(
+            [("Сверло 6 мм", '=CONCAT("PB-", "001")', "123")]
+        )
+
+        response = self._preview_content(content)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "формула артикула не рассчитана")
+        self.assertIsNone(response.context["preview_token"])
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("100.00"))
+
+    def test_sku_formula_with_cached_value_is_accepted(self):
+        content = self._workbook(
+            [("Сверло 6 мм", '=CONCAT("PB-", "001")', "123")]
+        )
+        content = self._with_cached(content, {"B2": ("PB-001", "str")})
+
+        response = self._preview_content(content)
+
+        self.assertContains(response, "Применить изменения")
+        token = response.context["preview_token"]
+        self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {"action": "apply", "token": token},
+        )
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("123.00"))
+
+    def test_extra_columns_are_ignored(self):
+        response = self._preview(
+            [("15", "321,00", "PB-001", "Сверло 6 мм", "=A2*2")],
+            headers=(
+                "Наценка",
+                "Цена",
+                "Артикул",
+                "Название товара",
+                "Комментарий",
+            ),
+        )
+
+        self.assertContains(response, "Применить изменения")
+        self.assertContains(response, "Цена берётся из колонки")
+        token = response.context["preview_token"]
+        self.client.post(
+            self._url("shop_category_price_batch", self.leaf.pk),
+            {"action": "apply", "token": token},
+        )
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("321.00"))
+
+    def test_duplicate_price_columns_are_rejected(self):
+        response = self._preview(
+            [("Сверло 6 мм", "PB-001", "123", "456")],
+            headers=("Название товара", "Артикул", "Цена", "Цена"),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "несколько колонок с ценой")
+        self.assertIsNone(response.context["preview_token"])
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("100.00"))
+
+    def test_manual_three_decimal_price_is_rejected(self):
+        response = self._preview([("Сверло 6 мм", "PB-001", "100.999")])
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "не больше двух знаков")
+        self.assertIsNone(response.context["preview_token"])
+        self.p1.refresh_from_db()
+        self.assertEqual(self.p1.price, Decimal("100.00"))
+
+    # ---- разбор цен ----
+    def test_parse_price_formats(self):
+        self.assertEqual(parse_price("1 234,56 ₽"), Decimal("1234.56"))
+        self.assertEqual(parse_price("1,234.56"), Decimal("1234.56"))
+        self.assertEqual(parse_price("100"), Decimal("100.00"))
+        self.assertIsNone(parse_price(""))
+        with self.assertRaises(ValueError):
+            parse_price("100.999")
+
+
+class CurrencyPricingTestCase(TestCase):
+    """Формула пересчёта и хранение базовой цены в валюте."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.root = Category.objects.add_root(create_kwargs={"name": "Инструмент"})
+        cls.currency = Currency.objects.create(
+            code="CNY", name="Юань", rate=Decimal("12.000000"),
+        )
+        cls.leaf = Category.objects.add_child(
+            cls.root, create_kwargs={"name": "Свёрла"},
+        )
+        cls.leaf.currency = cls.currency
+        cls.leaf.markup_percent = Decimal("15")
+        cls.leaf.save()
+
+    def test_formula_and_rounding(self):
+        self.assertEqual(compute_price("10", "12", "15"), Decimal("138.00"))
+        self.assertEqual(compute_price("1", "10.005", 0), Decimal("10.01"))
+        self.assertEqual(compute_price("0", "12", 15), Decimal("0.00"))
+
+    def test_derive_is_inverse(self):
+        base = derive_base_price(Decimal("138.00"), "12", "15")
+        self.assertEqual(base, Decimal("10.0000"))
+        self.assertEqual(compute_price(base, "12", "15"), Decimal("138.00"))
+
+    def test_invalid_rate_is_rejected(self):
+        with self.assertRaises(ValueError):
+            compute_price("10", "0", 0)
+
+    def test_save_computes_price_from_base(self):
+        product = Product.objects.create(
+            sku="CUR-1", name="Сверло", category=self.leaf,
+            base_price=Decimal("10"), is_active=True, attributes={},
+        )
+        self.assertEqual(product.price, Decimal("138.00"))
+
+    def test_price_follows_base_price(self):
+        product = Product.objects.create(
+            sku="CUR-2", name="Сверло", category=self.leaf,
+            base_price=Decimal("10"), is_active=True, attributes={},
+        )
+        product.base_price = Decimal("20")
+        product.save()
+        self.assertEqual(product.price, Decimal("276.00"))
+
+    def test_active_product_in_currency_category_requires_base_price(self):
+        product = Product(
+            sku="CUR-3", name="Сверло", category=self.leaf,
+            is_active=True, attributes={},
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            product.full_clean()
+        self.assertIn("base_price", ctx.exception.message_dict)
+
+    def test_currency_is_allowed_on_leaf_only(self):
+        self.root.currency = self.currency
+        with self.assertRaises(ValidationError) as ctx:
+            self.root.full_clean()
+        self.assertIn("currency", ctx.exception.message_dict)
+
+
+class CurrencyAdminTestCase(TestCase):
+    """Пересчёт по курсу и базовые цены в админке."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.root = Category.objects.add_root(create_kwargs={"name": "Инструмент"})
+        cls.currency = Currency.objects.create(
+            code="CNY", name="Юань", rate=Decimal("10.000000"),
+        )
+        cls.leaf = Category.objects.add_child(
+            cls.root, create_kwargs={"name": "Свёрла"},
+        )
+        cls.leaf.currency = cls.currency
+        cls.leaf.markup_percent = Decimal("15")
+        cls.leaf.save()
+        cls.product = Product.objects.create(
+            sku="CUR-ADM", name="Сверло 6 мм", category=cls.leaf,
+            base_price=Decimal("100"), is_active=True, attributes={},
+        )
+        cls.admin_user = get_user_model().objects.create_superuser(
+            username="currency-admin",
+            password="test-only",  # noqa: S106
+        )
+
+    def setUp(self):
+        self.client.force_login(self.admin_user)
+
+    def _url(self, name, *args):
+        return reverse(f"admin:{name}", args=args)
+
+    def test_save_computes_ruble_price(self):
+        self.assertEqual(self.product.price, Decimal("1150.00"))
+
+    def test_recalc_page_applies_new_rate(self):
+        self.currency.rate = Decimal("12.000000")
+        self.currency.save()
+        url = self._url("shop_currency_recalc", self.currency.pk)
+
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["preview"].changed, 1)
+
+        response = self.client.post(url, {"action": "apply"})
+        self.assertRedirects(response, url)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.price, Decimal("1380.00"))
+        self.assertTrue(
+            LogEntry.objects.filter(
+                change_message__contains="Пересчёт цен",
+            ).exists()
+        )
+
+    def test_recalc_is_idempotent(self):
+        apply_recalc(currency=self.currency)
+        apply_recalc(currency=self.currency)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.price, Decimal("1150.00"))
+
+    def test_fill_base_prices_from_current_price(self):
+        product = Product.objects.create(
+            sku="CUR-FILL", name="Сверло 8 мм", category=self.leaf,
+            price=Decimal("500"), is_active=True, attributes={},
+        )
+        url = self._url("shop_category_currency", self.leaf.pk)
+
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "CUR-FILL")
+        self.assertEqual(response.context["preview"].changes[0].product_id, product.pk)
+
+        response = self.client.post(url, {"action": "fill"})
+        self.assertRedirects(response, url)
+        product.refresh_from_db()
+        self.assertEqual(product.base_price, Decimal("43.4783"))
+        self.assertEqual(product.price, Decimal("500.00"))
+
+    def test_price_is_readonly_for_currency_category(self):
+        from django.contrib import admin as django_admin
+
+        from .admin import ProductAdmin
+
+        model_admin = ProductAdmin(Product, django_admin.site)
+        readonly = model_admin.get_readonly_fields(None, self.product)
+        self.assertIn("price", readonly)
+
+    def test_excel_batch_is_blocked_for_currency_category(self):
+        with self.assertRaises(PriceImportError):
+            build_price_workbook(self.leaf)
+
+        response = self.client.get(
+            self._url("shop_category_price_batch", self.leaf.pk)
+        )
+        self.assertEqual(response.status_code, 302)
+
+    def test_raise_prices_skips_currency_category(self):
+        out = StringIO()
+        call_command("raise_prices", stdout=out)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.price, Decimal("1150.00"))
+        self.assertIn("Пропущено", out.getvalue())
+
+    def test_preview_recalc_does_not_write(self):
+        self.currency.rate = Decimal("12.000000")
+        self.currency.save()
+        preview = preview_recalc(currency=self.currency)
+        self.assertEqual(preview.changed, 1)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.price, Decimal("1150.00"))
+
+    def test_category_markup_is_applied_on_recalculate(self):
+        self.leaf.markup_percent = Decimal("20")
+        self.leaf.save()
+        updated = recalculate_category(self.leaf)
+        self.assertEqual(len(updated), 1)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.price, Decimal("1200.00"))
+
+    def test_fill_preview_is_empty_after_fill(self):
+        product = Product.objects.create(
+            sku="CUR-FILL-2", name="Сверло 10 мм", category=self.leaf,
+            price=Decimal("230"), is_active=False, attributes={},
+        )
+        apply_fill_base_prices(self.leaf)
+        preview = preview_fill_base_prices(self.leaf)
+        self.assertFalse(preview.has_changes)
+        product.refresh_from_db()
+        self.assertIsNotNone(product.base_price)
+
+    def test_category_page_requires_currency(self):
+        plain = Category.objects.add_child(
+            self.root, create_kwargs={"name": "Фрезы"},
+        )
+        response = self.client.get(self._url("shop_category_currency", plain.pk))
+        self.assertEqual(response.status_code, 302)
+
+    def test_category_change_form_renders_currency_fields(self):
+        response = self.client.get(
+            self._url("shop_category_change", self.leaf.pk)
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Наценка")
+        self.assertContains(response, "CNY")
+
+    def test_product_change_form_renders_base_price(self):
+        response = self.client.get(
+            self._url("shop_product_change", self.product.pk)
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Базовая цена в валюте")
+
+    def test_category_change_recalculates_on_markup_update(self):
+        response = self.client.post(
+            self._url("shop_category_change", self.leaf.pk),
+            {
+                "name": self.leaf.name,
+                "description": "",
+                "is_active": "on",
+                "currency": self.currency.pk,
+                "markup_percent": "20",
+                "treebeard_position": "first-child",
+                "treebeard_ref_node": self.root.pk,
+                "attribute_links-TOTAL_FORMS": "0",
+                "attribute_links-INITIAL_FORMS": "0",
+                "attribute_links-MIN_NUM_FORMS": "0",
+                "attribute_links-MAX_NUM_FORMS": "1000",
+                "sort_rules-TOTAL_FORMS": "0",
+                "sort_rules-INITIAL_FORMS": "0",
+                "sort_rules-MIN_NUM_FORMS": "0",
+                "sort_rules-MAX_NUM_FORMS": "1000",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.price, Decimal("1200.00"))

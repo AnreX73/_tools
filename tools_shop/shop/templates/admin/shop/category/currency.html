@@ -1,0 +1,116 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block extrastyle %}
+    {{ block.super }}
+    <link rel="stylesheet" href="{% static 'shop/admin/price_batch.css' %}">
+{% endblock %}
+
+{% block breadcrumbs %}
+    <div class="breadcrumbs">
+        <a href="{% url 'admin:index' %}">Главная</a>
+        &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+        &rsaquo; <a href="{% url 'admin:shop_category_changelist' %}">Категории</a>
+        &rsaquo; <a href="{% url 'admin:shop_category_change' category.pk %}">{{ category.name }}</a>
+        &rsaquo; Валюта
+    </div>
+{% endblock %}
+
+{% block content %}
+    <div id="content-main">
+        <h1>Цены по курсу</h1>
+        <p class="price-batch-path">{{ category_path }}</p>
+
+        <div class="price-batch-toolbar">
+            <a class="button" href="{% url 'admin:shop_category_change' category.pk %}">Вернуться в категорию</a>
+            <a class="button" href="{% url 'admin:shop_currency_recalc' currency.pk %}">Пересчитать по курсу</a>
+        </div>
+
+        <div class="price-batch-card">
+            <h2>Параметры</h2>
+            <ul class="price-batch-stats">
+                <li>Валюта: <strong>{{ currency.code }} — {{ currency.name }}</strong></li>
+                <li>Курс: <strong>{{ currency.rate|floatformat:6 }} ₽</strong></li>
+                <li>Наценка: <strong>{{ category.markup_percent|floatformat:2 }} %</strong></li>
+            </ul>
+            <p class="help">
+                Цена = базовая цена в валюте × курс × (1 + наценка / 100),
+                округление до копейки. Наценка и курс меняются в карточке
+                категории и в разделе «Валюты».
+            </p>
+        </div>
+
+        {% if preview %}
+            <div class="price-batch-card">
+                <h2>Заполнить базовые цены из текущих</h2>
+                <p>
+                    У товаров ещё нет базовой цены. Можно один раз рассчитать её
+                    из текущей рублёвой цены — обратной формулой.
+                </p>
+
+                {% if preview.changes %}
+                    <ul class="price-batch-stats">
+                        <li>Товаров к заполнению: <strong>{{ preview.changes|length }}</strong></li>
+                    </ul>
+                    {% if preview.truncated %}
+                        <p class="help">
+                            Показаны первые {{ preview.changes|length }} строк.
+                        </p>
+                    {% endif %}
+                    <div class="price-batch-table-wrap">
+                        <table class="price-batch-table">
+                            <thead>
+                                <tr>
+                                    <th>Артикул</th>
+                                    <th>Название</th>
+                                    <th class="num">Цена сейчас</th>
+                                    <th class="num">База в {{ currency.code }}</th>
+                                    <th class="num">Цена после</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for change in preview.changes %}
+                                    <tr>
+                                        <td>{{ change.sku }}</td>
+                                        <td>{{ change.name }}</td>
+                                        <td class="num">{{ change.price|floatformat:2 }}</td>
+                                        <td class="num">{{ change.new_base_price|floatformat:4 }}</td>
+                                        <td class="num"><strong>{{ change.new_price|floatformat:2 }}</strong></td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {% if can_change_prices %}
+                        <div class="price-batch-apply">
+                            <form method="post">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="fill">
+                                <button type="submit" class="button default">
+                                    Заполнить базовые цены ({{ preview.changes|length }})
+                                </button>
+                            </form>
+                        </div>
+                    {% endif %}
+                {% else %}
+                    <div class="price-batch-alert info">
+                        У всех товаров уже есть базовая цена — заполнять нечего.
+                    </div>
+                {% endif %}
+
+                {% if preview.missing_price %}
+                    <div class="price-batch-alert warning">
+                        <p>
+                            Без цены (заполнить из текущей нельзя):
+                            <strong>{{ preview.missing_price|length }}</strong>.
+                        </p>
+                        <p>
+                            {{ preview.missing_price|slice:":10"|join:", " }}{% if preview.missing_price|length > 10 %} …{% endif %}
+                        </p>
+                    </div>
+                {% endif %}
+            </div>
+        {% endif %}
+    </div>
+{% endblock %}

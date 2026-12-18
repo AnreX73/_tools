@@ -17,7 +17,9 @@ shop/management/commands/import_stock.py
   * артикул — префикс названия вида «CK10-58 Набор прижимов...», иначе генерируется GEN-<хэш>;
   * пустая цена, отрицательная сумма/количество, цена 0 -> товар создаётся скрытым (is_active=False)
     и попадает в отчёт для ручной правки;
-  * идемпотентность: upsert по sku, повторный запуск обновляет.
+  * идемпотентность: upsert по sku, повторный запуск обновляет;
+  * валютная категория: если у товара ещё нет base_price, она считается из
+    импортированной рублёвой цены, а итоговая цена — по курсу.
 
 В файле нет характеристик, а часть привязок в дереве помечена обязательной —
 по умолчанию команда снимает is_required со всех привязок, иначе Product.clean()
@@ -35,6 +37,7 @@ from django.db import transaction
 from openpyxl import load_workbook
 
 from shop.models import Category, CategoryAttribute, Product
+from shop.pricing import derive_base_price
 
 DEFAULT_MAPPING = Path(__file__).resolve().parents[2] / "data" / "stock_mapping.json"
 
@@ -175,10 +178,8 @@ class Command(BaseCommand):
                     # строка-заголовок известного раздела
                     if isinstance(target, dict):  # заголовок с внутренними правилами
                         current_cat = self._resolve(target.get("default", [])) if target.get("default") else None
-                        headers_cfg_inner = target
                     else:
                         current_cat = self._resolve(target)
-                        headers_cfg_inner = None
                     if current_cat is None:
                         self.warnings.append(f"Лист «{ws_name}»: категория не найдена: {target}")
                     self._current_header_rules = target if isinstance(target, dict) else None
@@ -307,6 +308,12 @@ class Command(BaseCommand):
         product.name = clean_name[:255]
         product.category = category
         product.unit = self._clean_unit(unit)
+        if category.currency_id and product.base_price is None and price is not None:
+            # Валютная категория: из импортированной рублёвой цены получаем
+            # базовую цену в валюте. Дальше price считается по курсу.
+            product.base_price = derive_base_price(
+                price, category.currency.rate, category.markup_percent,
+            )
         product.price = price
         product.is_active = is_active
         try:

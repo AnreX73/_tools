@@ -10,26 +10,44 @@ import json
 # pyright: reportGeneralTypeIssues=false, reportAttributeAccessIssue=false, reportArgumentType=false
 from adminsortable2.admin import SortableAdminBase, SortableInlineAdminMixin
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.contrib.admin.models import CHANGE, LogEntry
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Max
 from django.http import HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django.utils.html import format_html, format_html_join
+from django_q.models import Failure, OrmQ, Schedule, Success, Task
 from treebeard.admin import TreeAdmin
 from treebeard.forms import movenodeform_factory
 
 from .models import (
     Attribute, AttributeOption, Brand, Catalog, Category, CategoryAttribute, CategorySortRule,
-    PopupNotice, Product, ProductImage, Info, InfoSection
+    Currency, PopupNotice, Product, ProductImage, Info, InfoSection
+)
+from .pricing import (
+    apply_fill_base_prices,
+    apply_recalc,
+    preview_fill_base_prices,
+    preview_recalc,
+    recalculate_category,
+)
+from .price_batch import (
+    PriceImportError,
+    apply_price_changes,
+    build_price_workbook,
+    drop_pending,
+    export_filename,
+    load_pending,
+    parse_price_workbook,
+    store_pending,
 )
 from .sorting import sort_field_choices
 
 T = Attribute.DataType
-
-from django.contrib import admin
-from django_q.models import Task, Success, Failure, Schedule, OrmQ
 
 for model in (Task, Success, Failure, Schedule, OrmQ):
     if admin.site.is_registered(model):
@@ -214,11 +232,18 @@ class ProductAdmin(admin.ModelAdmin):
     search_fields = ("sku", "name")
     readonly_fields = ("slug", "created_at", "updated_at", "images_dropzone")
     fieldsets = (
-        (None, {"fields": ("category", "sku", "name", "brand", "unit", "price", "is_active", "description")}),
+        (None, {"fields": ("category", "sku", "name", "brand", "unit", "price", "base_price", "is_active", "description")}),
         ("Изображения", {"fields": ("images_dropzone",)}),
         ("Характеристики", {"fields": ("attributes",)}),
         ("Служебное", {"fields": ("slug", "created_at", "updated_at"), "classes": ("collapse",)}),
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.category_id and obj.category.currency_id:
+            # В валютной категории цена производная — правится базовая цена.
+            readonly.append("price")
+        return tuple(readonly)
 
     class Media:
         js = (
@@ -395,13 +420,154 @@ class CategorySortRuleInline(SortableInlineAdminMixin, admin.TabularInline):
         return super().get_formset(request, obj, **kwargs)
 
 
+@admin.register(Currency)
+class CurrencyAdmin(admin.ModelAdmin):
+    list_display = ("code", "name", "rate", "updated_at", "recalc_link")
+    list_display_links = ("code", "name")
+    search_fields = ("code", "name")
+    fields = ("code", "name", "rate", "updated_at")
+    list_editable = ("rate",)
+    readonly_fields = ("updated_at",)
+
+    def get_urls(self):
+        custom = [
+            path(
+                "<int:object_id>/recalc/",
+                self.admin_site.admin_view(self.recalc_view),
+                name="shop_currency_recalc",
+            ),
+        ]
+        return custom + super().get_urls()
+
+    @admin.display(description="Цены")
+    def recalc_link(self, obj):
+        if not obj or not obj.pk:
+            return "—"
+        url = reverse("admin:shop_currency_recalc", args=[obj.pk])
+        return format_html('<a href="{}">Пересчитать цены</a>', url)
+
+    @staticmethod
+    def _log_recalc(request, currency, count):
+        LogEntry.objects.log_action(
+            user_id=request.user.pk,
+            content_type_id=ContentType.objects.get_for_model(Currency).pk,
+            object_id=currency.pk,
+            object_repr=str(currency)[:200],
+            action_flag=CHANGE,
+            change_message=f"Пересчёт цен по курсу: {count} товаров",
+        )
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if change and "rate" in form.changed_data:
+            messages.warning(request, format_html(
+                "Курс сохранён, но цены пока не пересчитаны. "
+                '<a href="{}">Пересчитать сейчас</a>.',
+                reverse("admin:shop_currency_recalc", args=[obj.pk]),
+            ))
+
+    def recalc_view(self, request, object_id):
+        currency = get_object_or_404(Currency, pk=object_id)
+        if not (
+            request.user.has_perm("shop.view_product")
+            or request.user.has_perm("shop.change_product")
+        ):
+            raise PermissionDenied
+
+        can_change = request.user.has_perm("shop.change_product")
+        page_url = reverse("admin:shop_currency_recalc", args=[currency.pk])
+
+        if request.method == "POST":
+            if not can_change:
+                raise PermissionDenied
+            if request.POST.get("action") != "apply":
+                messages.error(request, "Неизвестное действие.")
+                return redirect(page_url)
+            try:
+                updated = apply_recalc(currency=currency)
+            except ValueError as exc:
+                messages.error(request, str(exc))
+                return redirect(page_url)
+            if updated:
+                self._log_recalc(request, currency, len(updated))
+                messages.success(
+                    request, f"Цены пересчитаны: {len(updated)} товаров.",
+                )
+            else:
+                messages.info(request, "Цены уже соответствуют курсу.")
+            return redirect(page_url)
+
+        preview = None
+        try:
+            preview = preview_recalc(currency=currency)
+        except ValueError as exc:
+            messages.error(request, str(exc))
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": f"Пересчёт цен — {currency.code}",
+            "opts": self.model._meta,
+            "currency": currency,
+            "preview": preview,
+            "can_change": can_change,
+            "categories": currency.categories.order_by("path"),
+            "apply_url": page_url,
+            "changelist_url": reverse("admin:shop_currency_changelist"),
+        }
+        return render(request, "admin/shop/currency/recalc.html", context)
+
+
 @admin.register(Category)
 class CategoryAdmin(SortableAdminBase, TreeAdmin):
     form = movenodeform_factory(Category)
-    list_display = ("name", "is_active")
+    list_display = ("name", "currency_badge", "price_batch_link", "is_active")
     search_fields = ("name",)
     inlines = [CategoryAttributeInline, CategorySortRuleInline]
-    readonly_fields = ("slug", "inherited_attributes")
+    readonly_fields = (
+        "slug", "inherited_attributes", "currency_badge", "price_batch_link",
+    )
+
+    def get_urls(self):
+        custom = [
+            path(
+                "<int:object_id>/prices/",
+                self.admin_site.admin_view(self.price_batch_view),
+                name="shop_category_price_batch",
+            ),
+            path(
+                "<int:object_id>/prices/download/",
+                self.admin_site.admin_view(self.price_batch_download_view),
+                name="shop_category_price_download",
+            ),
+            path(
+                "<int:object_id>/currency/",
+                self.admin_site.admin_view(self.currency_view),
+                name="shop_category_currency",
+            ),
+        ]
+        return custom + super().get_urls()
+
+    @admin.display(description="Валюта")
+    def currency_badge(self, obj):
+        if not obj or not obj.currency_id:
+            return "—"
+        currency = obj.currency
+        markup = format(obj.markup_percent, "f") if obj.markup_percent else "0"
+        return format_html(
+            '<strong>{}</strong> · +{} %',
+            currency.code,
+            markup,
+        )
+
+    @admin.display(description="Цены")
+    def price_batch_link(self, obj):
+        if not obj or not obj.pk or obj.numchild:
+            return "—"
+        if obj.currency_id:
+            url = reverse("admin:shop_category_currency", args=[obj.pk])
+            return format_html('<a href="{}">Цены по курсу</a>', url)
+        url = reverse("admin:shop_category_price_batch", args=[obj.pk])
+        return format_html('<a href="{}">Цены (Excel)</a>', url)
 
     @admin.display(description="Унаследованные характеристики")
     def inherited_attributes(self, obj):
@@ -414,6 +580,281 @@ class CategoryAdmin(SortableAdminBase, TreeAdmin):
             ", ", "{} (из «{}»)",
             ((link.attribute, link.category) for link in links),
         ) or "—"
+
+    # ---- пакетное редактирование цен ------------------------------------
+    def _price_batch_category(self, request, object_id):
+        """Категория для страницы цен или None, если она не конечная."""
+        category = get_object_or_404(Category, pk=object_id)
+        if not (
+            request.user.has_perm("shop.view_product")
+            or request.user.has_perm("shop.change_product")
+        ):
+            raise PermissionDenied
+        if category.numchild:
+            messages.error(
+                request,
+                "Пакетное редактирование цен доступно только для конечных категорий.",
+            )
+            return None
+        if category.currency_id:
+            messages.error(
+                request,
+                "Категория привязана к курсу — цены считаются автоматически. "
+                "Правьте базовые цены товаров на странице «Цены по курсу».",
+            )
+            return None
+        return category
+
+    @staticmethod
+    def _category_path(category):
+        nodes = list(Category.objects.all())
+        by_path = {node.path: node.name for node in nodes}
+        step = Category.steplen
+        parts = [
+            by_path.get(category.path[:i])
+            for i in range(step, len(category.path) + 1, step)
+        ]
+        return " / ".join(part for part in parts if part) or category.name
+
+    @staticmethod
+    def _log_action(request, category, message):
+        LogEntry.objects.log_action(
+            user_id=request.user.pk,
+            content_type_id=ContentType.objects.get_for_model(Category).pk,
+            object_id=category.pk,
+            object_repr=str(category)[:200],
+            action_flag=CHANGE,
+            change_message=message,
+        )
+
+    def _log_price_change(self, request, category, count, filename):
+        message = f"Массовое изменение цен: {count} товаров"
+        if filename:
+            message += f", файл {filename}"
+        self._log_action(request, category, message)
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if not obj.currency_id or obj.numchild:
+            return
+        if change and not ({"currency", "markup_percent"} & set(form.changed_data)):
+            return
+        try:
+            updated = recalculate_category(obj)
+        except ValueError as exc:
+            messages.error(request, str(exc))
+            return
+        if updated:
+            self._log_action(
+                request, obj, f"Пересчёт цен по курсу: {len(updated)} товаров",
+            )
+            messages.info(
+                request, f"Цены пересчитаны по курсу: {len(updated)} товаров.",
+            )
+        missing = Product.objects.filter(
+            category=obj, is_active=True, base_price__isnull=True,
+        ).count()
+        if missing:
+            messages.warning(request, format_html(
+                "У {} активных товаров нет базовой цены. "
+                '<a href="{}">Заполнить из текущих цен</a>.',
+                missing,
+                reverse("admin:shop_category_currency", args=[obj.pk]),
+            ))
+
+    # ---- валюта категории ------------------------------------------------
+    def _currency_category(self, request, object_id):
+        category = get_object_or_404(Category, pk=object_id)
+        if not (
+            request.user.has_perm("shop.view_product")
+            or request.user.has_perm("shop.change_product")
+        ):
+            raise PermissionDenied
+        if category.numchild:
+            messages.error(
+                request,
+                "Привязка к валюте доступна только для конечных категорий.",
+            )
+            return None
+        if not category.currency_id:
+            messages.error(request, "У категории не выбрана валюта.")
+            return None
+        return category
+
+    def currency_view(self, request, object_id):
+        category = self._currency_category(request, object_id)
+        if category is None:
+            return redirect("admin:shop_category_changelist")
+
+        can_change = request.user.has_perm("shop.change_product")
+        page_url = reverse("admin:shop_category_currency", args=[category.pk])
+
+        if request.method == "POST":
+            if not can_change:
+                raise PermissionDenied
+            if request.POST.get("action") != "fill":
+                messages.error(request, "Неизвестное действие.")
+                return redirect(page_url)
+            try:
+                updated = apply_fill_base_prices(category)
+            except ValueError as exc:
+                messages.error(request, str(exc))
+            else:
+                if updated:
+                    self._log_action(
+                        request, category,
+                        f"Базовые цены заполнены: {len(updated)} товаров",
+                    )
+                    messages.success(
+                        request,
+                        f"Базовые цены заполнены: {len(updated)} товаров.",
+                    )
+                else:
+                    messages.info(
+                        request,
+                        "Заполнять нечего: у всех товаров уже есть базовая цена.",
+                    )
+            return redirect(page_url)
+
+        preview = None
+        try:
+            preview = preview_fill_base_prices(category)
+        except ValueError as exc:
+            messages.error(request, str(exc))
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": f"Валюта — {category.name}",
+            "opts": self.model._meta,
+            "category": category,
+            "category_path": self._category_path(category),
+            "currency": category.currency,
+            "preview": preview,
+            "can_change_prices": can_change,
+            "page_url": page_url,
+        }
+        return render(request, "admin/shop/category/currency.html", context)
+
+
+    def price_batch_download_view(self, request, object_id):
+        category = self._price_batch_category(request, object_id)
+        if category is None:
+            return redirect("admin:shop_category_changelist")
+        if not Product.objects.filter(category=category).exists():
+            messages.warning(request, "В категории нет товаров — выгружать нечего.")
+            return redirect("admin:shop_category_price_batch", object_id=category.pk)
+        try:
+            content = build_price_workbook(category)
+        except PriceImportError as exc:
+            messages.error(request, str(exc))
+            return redirect("admin:shop_category_price_batch", object_id=category.pk)
+
+        response = HttpResponse(
+            content,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = (
+            f'attachment; filename="{export_filename(category)}"'
+        )
+        response["Content-Length"] = str(len(content))
+        return response
+
+    def price_batch_view(self, request, object_id):
+        category = self._price_batch_category(request, object_id)
+        if category is None:
+            return redirect("admin:shop_category_changelist")
+
+        can_change = request.user.has_perm("shop.change_product")
+        result = None
+        preview_token = None
+
+        if request.method == "POST":
+            if not can_change:
+                raise PermissionDenied
+            action = request.POST.get("action", "")
+            page_url = reverse("admin:shop_category_price_batch", args=[category.pk])
+
+            if action == "apply":
+                token = request.POST.get("token", "").strip()
+                pending = load_pending(request.session, token, category.pk)
+                if pending is None:
+                    messages.error(
+                        request,
+                        "Предпросмотр устарел или относится к другой категории. "
+                        "Загрузите файл заново.",
+                    )
+                    return redirect(page_url)
+                try:
+                    updated = apply_price_changes(category, pending["changes"])
+                except PriceImportError as exc:
+                    drop_pending(request.session, token)
+                    messages.error(request, str(exc))
+                    return redirect(page_url)
+                drop_pending(request.session, token)
+                self._log_price_change(
+                    request,
+                    category,
+                    len(updated),
+                    pending.get("filename", ""),
+                )
+                messages.success(
+                    request,
+                    f"Цены обновлены у {len(updated)} товаров.",
+                )
+                return redirect(page_url)
+
+            if action == "cancel":
+                drop_pending(request.session, request.POST.get("token", "").strip())
+                messages.info(request, "Изменения отменены.")
+                return redirect(page_url)
+
+            if action == "preview":
+                uploaded = request.FILES.get("file")
+                if uploaded is None:
+                    messages.error(request, "Выберите файл .xlsx.")
+                else:
+                    try:
+                        result = parse_price_workbook(uploaded, category)
+                    except PriceImportError as exc:
+                        messages.error(request, str(exc))
+                    else:
+                        if result.errors:
+                            messages.error(
+                                request,
+                                "Файл не применён: исправьте ошибки и загрузите его снова.",
+                            )
+                        elif not result.changes:
+                            messages.info(request, "Цены не изменились.")
+                        else:
+                            preview_token = store_pending(
+                                request.session,
+                                category.pk,
+                                result.changes,
+                                filename=result.filename,
+                            )
+                            messages.info(
+                                request,
+                                f"Проверьте изменения: {len(result.changes)}.",
+                            )
+            else:
+                messages.error(request, "Неизвестное действие.")
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": f"Цены — {category.name}",
+            "opts": self.model._meta,
+            "category": category,
+            "category_path": self._category_path(category),
+            "products_count": Product.objects.filter(category=category).count(),
+            "can_change_prices": can_change,
+            "result": result,
+            "preview_token": preview_token,
+            "download_url": reverse(
+                "admin:shop_category_price_download",
+                args=[category.pk],
+            ),
+        }
+        return render(request, "admin/shop/category/price_batch.html", context)
 
 
 class AttributeOptionInline(admin.TabularInline):

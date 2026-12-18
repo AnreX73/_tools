@@ -1,0 +1,143 @@
+/* Страница пакетного редактирования цен категории. */
+
+.price-batch-path {
+    margin: -6px 0 14px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.price-batch-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 18px;
+}
+
+.price-batch-card {
+    margin-bottom: 18px;
+    padding: 18px 20px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: var(--shadow-xs);
+}
+
+.price-batch-card h2 {
+    margin-top: 0;
+}
+
+.price-batch-card ol {
+    margin: 8px 0 12px;
+    padding-left: 22px;
+}
+
+.price-batch-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 24px;
+    margin: 10px 0 16px;
+    padding: 0;
+    list-style: none;
+}
+
+.price-batch-table-wrap {
+    overflow-x: auto;
+    margin: 12px 0;
+}
+
+.price-batch-table {
+    width: 100%;
+    min-width: 640px;
+    border-collapse: collapse;
+}
+
+.price-batch-table th,
+.price-batch-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+}
+
+.price-batch-table th {
+    background: var(--panel-2);
+    font-weight: 600;
+}
+
+.price-batch-table tr:last-child td {
+    border-bottom: none;
+}
+
+.price-batch-table .num {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.price-batch-note {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 400;
+}
+
+.price-batch-alert {
+    margin: 12px 0;
+    padding: 12px 16px;
+    border-radius: var(--radius-sm);
+}
+
+.price-batch-alert p {
+    margin: 0 0 8px;
+}
+
+.price-batch-alert ul {
+    margin: 0;
+    padding-left: 20px;
+}
+
+.price-batch-alert.error {
+    background: var(--message-error-bg);
+    color: var(--error-fg);
+}
+
+.price-batch-alert.warning {
+    background: var(--message-warning-bg);
+    color: var(--text-2);
+}
+
+.price-batch-alert.info {
+    background: var(--accent-soft);
+    color: var(--text-2);
+}
+
+.price-batch-upload,
+.price-batch-apply {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-top: 12px;
+}
+
+.price-batch-apply form {
+    display: inline-flex;
+    margin: 0;
+}
+
+.price-batch-upload input[type="file"] {
+    max-width: 100%;
+}
+
+@media (max-width: 640px) {
+    .price-batch-card {
+        padding: 14px;
+    }
+
+    .price-batch-toolbar .button,
+    .price-batch-upload .button {
+        width: 100%;
+        text-align: center;
+    }
+}

@@ -1,0 +1,196 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block extrastyle %}
+    {{ block.super }}
+    <link rel="stylesheet" href="{% static 'shop/admin/price_batch.css' %}">
+{% endblock %}
+
+{% block breadcrumbs %}
+    <div class="breadcrumbs">
+        <a href="{% url 'admin:index' %}">Главная</a>
+        &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+        &rsaquo; <a href="{% url 'admin:shop_category_changelist' %}">Категории</a>
+        &rsaquo; <a href="{% url 'admin:shop_category_change' category.pk %}">{{ category.name }}</a>
+        &rsaquo; Цены
+    </div>
+{% endblock %}
+
+{% block content %}
+    <div id="content-main">
+        <h1>Пакетное редактирование цен</h1>
+        <p class="price-batch-path">{{ category_path }}</p>
+
+        <div class="price-batch-toolbar">
+            <a class="button" href="{{ download_url }}">Скачать Excel</a>
+            <a class="button" href="{% url 'admin:shop_category_change' category.pk %}">Вернуться в категорию</a>
+        </div>
+
+        <div class="price-batch-card">
+            <h2>Как это работает</h2>
+            <ol>
+                <li>Скачайте файл Excel для этой категории.</li>
+                <li>
+                    Измените значения в колонке «Цена» или задайте их формулой.
+                    Название и артикул не меняйте.
+                </li>
+                <li>Загрузите файл обратно и проверьте предпросмотр.</li>
+            </ol>
+            <p class="help">
+                В выгрузку попадают все товары категории, включая скрытые.
+                Всего товаров: {{ products_count }}.
+                Пустая ячейка цены означает «оставить текущую цену».
+            </p>
+            <p class="help">
+                Цена берётся только из колонки «Цена». Дополнительные столбцы
+                можно добавлять — они игнорируются.
+                Если цена вычисляется формулой, перед загрузкой пересчитайте
+                книгу (F9 или Ctrl+Alt+F9) и сохраните файл: нерассчитанные
+                формулы будут отклонены. Результаты формул округляются до
+                двух знаков после запятой.
+                Если формуле нужна старая цена, сначала скопируйте её в
+                дополнительный столбец: формула в колонке «Цена» не должна
+                ссылаться на саму себя.
+            </p>
+        </div>
+
+        {% if result %}
+            <div class="price-batch-card">
+                <h2>Результат проверки файла</h2>
+                <p>Файл: <strong>{{ result.filename }}</strong></p>
+                <p class="help">
+                    Цена берётся из колонки
+                    <strong>«{{ result.price_column }}»</strong>
+                    ({{ result.price_column_letter }}).
+                </p>
+
+                <ul class="price-batch-stats">
+                    <li>Строк с товарами: <strong>{{ result.total_rows }}</strong></li>
+                    <li>Изменится цен: <strong>{{ result.changes|length }}</strong></li>
+                    <li>Без изменений: <strong>{{ result.unchanged }}</strong></li>
+                    <li>Ошибок: <strong>{{ result.errors|length }}</strong></li>
+                    {% if result.rounded %}
+                        <li>Округлено формул: <strong>{{ result.rounded }}</strong></li>
+                    {% endif %}
+                </ul>
+
+                {% if result.errors %}
+                    <div class="price-batch-alert error">
+                        <p>Файл не применён. Исправьте ошибки и загрузите его снова.</p>
+                        <div class="price-batch-table-wrap">
+                            <table class="price-batch-table">
+                                <thead>
+                                    <tr><th>Строка</th><th>Артикул</th><th>Ошибка</th></tr>
+                                </thead>
+                                <tbody>
+                                    {% for error in result.errors %}
+                                        <tr>
+                                            <td>{{ error.row }}</td>
+                                            <td>{{ error.sku|default:"—" }}</td>
+                                            <td>{{ error.message }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% if result.warnings %}
+                    <div class="price-batch-alert warning">
+                        <ul>
+                            {% for warning in result.warnings %}
+                                <li>{{ warning }}</li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                {% endif %}
+
+                {% if result.missing_products %}
+                    <p class="help">
+                        Нет в файле ({{ result.missing_products|length }}):
+                        {{ result.missing_products|slice:":10"|join:", " }}{% if result.missing_products|length > 10 %} …{% endif %}
+                    </p>
+                {% endif %}
+
+                {% if result.changes %}
+                    <div class="price-batch-table-wrap">
+                        <table class="price-batch-table">
+                            <thead>
+                                <tr>
+                                    <th>Строка</th>
+                                    <th>Название</th>
+                                    <th>Артикул</th>
+                                    <th class="num">Было</th>
+                                    <th class="num">Станет</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for change in result.changes %}
+                                    <tr>
+                                        <td>{{ change.row }}</td>
+                                        <td>{{ change.name }}</td>
+                                        <td>{{ change.sku }}</td>
+                                        <td class="num">
+                                            {% if change.old_price is not None %}
+                                                {{ change.old_price|floatformat:2 }}
+                                            {% else %}
+                                                —
+                                            {% endif %}
+                                        </td>
+                                        <td class="num">
+                                            <strong>{{ change.new_price|floatformat:2 }}</strong>
+                                            {% if change.was_rounded %}
+                                                <span class="price-batch-note">округлено</span>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {% if preview_token %}
+                        <div class="price-batch-apply">
+                            <form method="post">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="apply">
+                                <input type="hidden" name="token" value="{{ preview_token }}">
+                                <button type="submit" class="button default">
+                                    Применить изменения ({{ result.changes|length }})
+                                </button>
+                            </form>
+                            <form method="post">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="cancel">
+                                <input type="hidden" name="token" value="{{ preview_token }}">
+                                <button type="submit" class="button">Отменить</button>
+                            </form>
+                        </div>
+                    {% endif %}
+                {% elif not result.errors %}
+                    <div class="price-batch-alert info">
+                        Цены не изменились — применять нечего.
+                    </div>
+                {% endif %}
+            </div>
+        {% endif %}
+
+        {% if can_change_prices %}
+            <div class="price-batch-card">
+                <h2>Загрузить изменённый файл</h2>
+                <form method="post" enctype="multipart/form-data" class="price-batch-upload">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="preview">
+                    <input type="file" name="file" accept=".xlsx" required>
+                    <button type="submit" class="button default">Проверить файл</button>
+                </form>
+                <p class="help">Поддерживается только формат .xlsx. Максимальный размер — 10 МБ.</p>
+            </div>
+        {% else %}
+            <div class="price-batch-alert warning">
+                Недостаточно прав для изменения цен. Доступно только скачивание.
+            </div>
+        {% endif %}
+    </div>
+{% endblock %}

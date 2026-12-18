@@ -11,6 +11,9 @@
 Товары с пустой ценой («цена по запросу», price IS NULL) и с ценой 0
 не трогаются в обоих режимах: у первых цены нет, у вторых менять нечего.
 
+Товары валютных категорий пропускаются: их цена считается по курсу и была бы
+затёрта следующим пересчётом.
+
     python manage.py raise_prices --dry-run                     # показать, +15 %
     python manage.py raise_prices                               # +15 %
     python manage.py raise_prices --percent 10                  # +10 %
@@ -74,8 +77,18 @@ class Command(BaseCommand):
         percent = options["percent"]
 
         # price IS NULL — «цена по запросу», price = 0 — менять нечего.
-        qs = Product.objects.filter(price__gt=0).only("id", "price")
+        # Валютные категории пересчитываются отдельно, их не трогаем.
+        qs = Product.objects.filter(
+            price__gt=0, category__currency__isnull=True,
+        ).only("id", "price")
         total = qs.count()
+        skipped = Product.objects.filter(
+            price__gt=0, category__currency__isnull=False,
+        ).count()
+        if skipped:
+            self.stdout.write(
+                f"Пропущено товаров валютных категорий (цена по курсу): {skipped}"
+            )
 
         if fixed_price is None:
             factor = Decimal(1) + percent / Decimal(100)

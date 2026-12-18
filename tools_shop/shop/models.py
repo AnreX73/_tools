@@ -4,6 +4,7 @@ shop/models.py
 
 Концепция:
   * Category          — дерево (django-treebeard), товары лежат только в листьях.
+  * Currency          — курс валюты для части категорий (base_price × курс × наценка).
   * Attribute         — справочник характеристик (клиент создаёт сам в админке).
   * AttributeOption   — варианты для характеристик типа «выбор».
   * CategoryAttribute — какие характеристики относятся к категории (наследуются вниз).
@@ -74,12 +75,46 @@ def make_code(text, prefix):
 
 
 # --------------------------------------------------------------------------
+# Валюта
+# --------------------------------------------------------------------------
+class Currency(models.Model):
+    """Курс валюты, по которому считаются цены привязанных категорий."""
+
+    code = models.CharField("Код", max_length=8, unique=True)
+    name = models.CharField("Название", max_length=64)
+    rate = models.DecimalField(
+        "Курс, ₽ за единицу", max_digits=12, decimal_places=6,
+        validators=[MinValueValidator(Decimal("0.000001"))],
+        help_text="Например: 11.850000",
+    )
+    updated_at = models.DateTimeField("Изменён", auto_now=True)
+
+    class Meta:
+        verbose_name = "Валюта"
+        verbose_name_plural = "Валюты"
+        ordering = ["code"]
+
+    def __str__(self):
+        return f"{self.code} — {self.name}"
+
+
+# --------------------------------------------------------------------------
 # Дерево категорий
 # --------------------------------------------------------------------------
 class Category(SlugWithIdMixin, MP_Node):
     name = models.CharField("Название", max_length=255)
     description = models.TextField("Описание", blank=True)
     is_active = models.BooleanField("Показывать на сайте", default=True)
+    currency = models.ForeignKey(
+        Currency, null=True, blank=True, on_delete=models.PROTECT,
+        related_name="categories", verbose_name="Валюта",
+        help_text="Если выбрана, цена товаров считается по курсу",
+    )
+    markup_percent = models.DecimalField(
+        "Наценка, %", max_digits=6, decimal_places=2, default=0,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Применяется только к валютным категориям",
+    )
 
     # node_order_by НЕ задаём: порядок узлов клиент меняет перетаскиванием
     # в админке (treebeard.admin.TreeAdmin).
@@ -90,6 +125,13 @@ class Category(SlugWithIdMixin, MP_Node):
 
     def __str__(self):
         return self.name
+
+    def clean(self):
+        super().clean()
+        if self.currency_id and self.numchild:
+            raise ValidationError({
+                "currency": "Привязка к валюте доступна только конечным категориям."
+            })
 
     def get_absolute_url(self):
         from django.urls import reverse
@@ -308,6 +350,13 @@ class Product(SlugWithIdMixin, models.Model):
         validators=[MinValueValidator(Decimal("0"))],
         help_text="Обязательна для активного товара",
     )
+    # Цена в валюте категории. Итоговая price считается по курсу и наценке.
+    base_price = models.DecimalField(
+        "Базовая цена в валюте", max_digits=12, decimal_places=4,
+        null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Для валютных категорий: цена в валюте, из неё считается рублёвая",
+    )
     is_active = models.BooleanField("Показывать на сайте", default=True)
 
     attributes = models.JSONField("Характеристики", default=dict, blank=True)
@@ -358,15 +407,48 @@ class Product(SlugWithIdMixin, models.Model):
         return first
 
     # ---- валидация и нормализация JSON по схеме категории ----
+    def _apply_currency_price(self):
+        """Пересчитывает рублёвую цену из базовой для валютной категории."""
+        if self.base_price is None or self.category_id is None:
+            return
+        currency = self.category.currency
+        if currency is None:
+            return
+        from .pricing import compute_price
+        self.price = compute_price(
+            self.base_price, currency.rate, self.category.markup_percent,
+        )
+
     def clean(self):
         super().clean()
+        if self.category_id is not None:
+            if not self.category.is_leaf():
+                raise ValidationError({
+                    "category": "Товар можно положить только в конечную категорию."
+                })
+            try:
+                self._apply_currency_price()
+            except ValueError as exc:
+                raise ValidationError({"base_price": str(exc)}) from exc
+            if self.is_active and self.base_price is None and self.category.currency_id:
+                raise ValidationError({
+                    "base_price": (
+                        "Для активного товара в валютной категории укажите "
+                        "базовую цену."
+                    )
+                })
         if self.is_active and self.price is None:
             raise ValidationError({"price": "Для активного товара необходимо указать цену."})
         if self.category_id is None:
             return
-        if not self.category.is_leaf():
-            raise ValidationError({"category": "Товар можно положить только в конечную категорию."})
         self.attributes = self.validate_attributes(self.attributes)
+
+    def save(self, *args, **kwargs):
+        try:
+            self._apply_currency_price()
+        except ValueError as exc:
+            raise ValidationError({"base_price": str(exc)}) from exc
+        super().save(*args, **kwargs)
 
     def validate_attributes(self, raw):
         """Возвращает очищенный dict или бросает ValidationError({'attributes': [...]})."""
