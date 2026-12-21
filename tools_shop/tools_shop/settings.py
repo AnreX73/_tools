@@ -238,6 +238,11 @@ DEFAULT_FROM_EMAIL = config(
 # Адреса менеджеров, которым уходят уведомления о новых заявках.
 MANAGER_NOTIFY_EMAILS = config("MANAGER_NOTIFY_EMAILS", default="", cast=Csv())
 
+# Адрес для ответов клиентов (Reply-To в письмах о заявке и счёте). Пусто —
+# ответы уходят на email продавца из SellerProfile, как было до переезда на
+# личный ящик. На сервере задаётся в .env: REPLY_TO_EMAIL=Toolssnsk@gmail.com
+REPLY_TO_EMAIL = config("REPLY_TO_EMAIL", default="")
+
 # Реквизиты продавца. Источник истины — модель ``companies.SellerProfile``
 # (редактируется в админке). Этот словарь — только fallback для тестов и
 # первого запуска. Пустые значения намеренно: заглушки с фиктивным ИНН и

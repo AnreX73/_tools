@@ -396,8 +396,8 @@ python -m ruff check .
 | `REDIS_HOST`, `REDIS_PORT` | Redis (кэш, django-q, WebSocket-канал) |
 | `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` | домены сайта |
 | `SITE_URL` | публичный адрес сайта для ссылок в письмах |
-| `DEFAULT_FROM_EMAIL`, `MANAGER_NOTIFY_EMAILS` | отправитель и получатели уведомлений |
-| `EMAIL_*` | SMTP-отправка (smtp.bz: `connect.smtp.bz:465`, SSL) |
+| `DEFAULT_FROM_EMAIL`, `MANAGER_NOTIFY_EMAILS`, `REPLY_TO_EMAIL` | отправитель, получатели уведомлений и адрес для ответов клиентов |
+| `EMAIL_*` | SMTP-отправка (Gmail: `smtp.gmail.com:587`, TLS + App Password) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push (см. `generate_vapid_keys`) |
 
 Файл `.env` в git не попадает. При первом клоне репозитория его нужно создать вручную:

@@ -131,6 +131,15 @@ class OrderTaskTests(TestCase):
         self.assertIn("https://seller.example.ru", message.body)
         self.assertEqual(message.reply_to, ["seller@example.ru"])
 
+    @override_settings(REPLY_TO_EMAIL="reply@example.ru")
+    def test_reply_to_uses_personal_mailbox_setting(self):
+        order = self.make_order()
+        send_order_accepted_email(order.pk)
+
+        message = mail.outbox[0]
+        self.assertEqual(message.reply_to, ["reply@example.ru"])
+        self.assertEqual(message.from_email, "shop@example.ru")
+
     @override_settings(MANAGER_NOTIFY_EMAILS=[])
     def test_notify_managers_without_recipients_is_noop(self):
         order = self.make_order()
@@ -182,6 +191,17 @@ class OrderTaskTests(TestCase):
         self.assertIn("ООО «Почтовый продавец»", message.body)
         self.assertIn("ИНН 7707083893", message.body)
         self.assertEqual(message.reply_to, ["seller@example.ru"])
+
+    @override_settings(REPLY_TO_EMAIL="reply@example.ru")
+    def test_invoice_reply_to_uses_personal_mailbox_setting(self):
+        invoice = self.make_invoice()
+        with mock.patch(
+            "orders.tasks.render_invoice_pdf",
+            return_value=b"%PDF-1.4 invoice",
+        ):
+            generate_and_send_invoice(invoice.pk)
+
+        self.assertEqual(mail.outbox[0].reply_to, ["reply@example.ru"])
 
     def test_generate_and_send_invoice_is_idempotent(self):
         invoice = self.make_invoice()

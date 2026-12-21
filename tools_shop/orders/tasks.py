@@ -88,10 +88,18 @@ def _seller_signature(seller: dict | None = None) -> str:
     return "\n\n--\n" + "\n".join(lines)
 
 
-def _seller_reply_to(seller: dict | None = None) -> list[str]:
-    """Ответы покупателя должны уходить продавцу, а не на noreply."""
-    seller = seller or get_seller()
-    email = str(seller.get("email") or "").strip()
+def _reply_to(seller: dict | None = None) -> list[str]:
+    """
+    Адрес для ответов покупателя.
+
+    Приоритет — ``REPLY_TO_EMAIL`` (личный ящик): вся переписка по заявкам
+    должна собираться в одном месте. Если настройка не задана, отвечаем на
+    email продавца из ``SellerProfile``, как было до переезда на Gmail.
+    """
+    email = str(getattr(settings, "REPLY_TO_EMAIL", "") or "").strip()
+    if not email:
+        seller = seller or get_seller()
+        email = str(seller.get("email") or "").strip()
     return [email] if email else []
 
 
@@ -187,7 +195,7 @@ def send_order_accepted_email(order_id: int) -> int:
         body,
         settings.DEFAULT_FROM_EMAIL,
         [order.contact_email],
-        reply_to=_seller_reply_to() or None,
+        reply_to=_reply_to() or None,
     )
     message.send(fail_silently=False)
     return 1
@@ -264,7 +272,7 @@ def generate_and_send_invoice(invoice_id: int) -> int:
             _invoice_email_body(invoice, seller),
             settings.DEFAULT_FROM_EMAIL,
             [order.contact_email],
-            reply_to=_seller_reply_to(seller) or None,
+            reply_to=_reply_to(seller) or None,
         )
         message.attach(filename, pdf_bytes, "application/pdf")
         message.send(fail_silently=False)
