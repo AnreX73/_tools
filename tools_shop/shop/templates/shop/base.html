@@ -127,11 +127,19 @@
             <div class="footer-main">
                 <p>&copy; {% now "Y" %} {% firstof seller.short_name "ТУЛЗ СЕРВИС" %}. Все права защищены.</p>
                 <a class="footer-legal-link" href="{% url 'shop:legal' %}">Правовая информация</a>
+                {% if request.user.is_staff %}
+                    {% if perms.chat.reply_conversation %}
+                        <a class="footer-legal-link" href="{% url 'chat:inbox' %}">Диалоги</a>
+                    {% endif %}
+                    <a class="footer-legal-link" href="{% url 'admin:index' %}">Админка</a>
+                {% else %}
+                    <a class="footer-legal-link" href="{% url 'admin:login' %}?next={{ request.get_full_path|urlencode }}">Вход для сотрудников</a>
+                {% endif %}
             </div>
             <div class="push-settings">
                 {% csrf_token %}
                 <button id="push-toggle" type="button" hidden
-                        data-operator="{% if request.user.is_staff and perms.chat.reply_conversation %}true{% else %}false{% endif %}">Включить уведомления о сообщениях</button>
+                        data-operator="{% if request.user.is_staff %}true{% else %}false{% endif %}">Включить уведомления</button>
                 <p id="push-status" role="status" aria-live="polite"></p>
             </div>
         </div>

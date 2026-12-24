@@ -119,6 +119,23 @@ class OrderTaskTests(TestCase):
         self.assertEqual(notify_managers(order), 1)
         self.assertEqual(len(mail.outbox), 1)
 
+    def test_notify_managers_also_sends_order_push(self):
+        order = self.make_order()
+        with mock.patch("chat.push.send_order_push") as push:
+            self.assertEqual(notify_managers(order.pk), 1)
+        push.assert_called_once_with(order.pk)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_push_failure_does_not_retry_email(self):
+        order = self.make_order()
+        with (
+            mock.patch("chat.push.send_order_push", side_effect=RuntimeError("push down")),
+            mock.patch("orders.tasks.logger.exception") as logged,
+        ):
+            self.assertEqual(notify_managers(order.pk), 1)
+        logged.assert_called_once()
+        self.assertEqual(len(mail.outbox), 1)
+
     def test_accepted_email_goes_to_customer(self):
         order = self.make_order()
         sent = send_order_accepted_email(order.pk)

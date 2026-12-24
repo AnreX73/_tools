@@ -15,7 +15,7 @@
   let publicKey;
   const csrf = () => document.querySelector('[name=csrfmiddlewaretoken]')?.value;
   const paint = () => {
-    button.textContent = active ? 'Выключить уведомления' : 'Включить уведомления о сообщениях';
+    button.textContent = active ? 'Выключить уведомления' : 'Включить уведомления';
   };
   async function post(url, body) {
     const response = await fetch(url, {

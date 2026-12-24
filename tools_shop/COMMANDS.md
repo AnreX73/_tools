@@ -397,6 +397,7 @@ python -m ruff check .
 | `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` | домены сайта |
 | `SITE_URL` | публичный адрес сайта для ссылок в письмах |
 | `DEFAULT_FROM_EMAIL`, `MANAGER_NOTIFY_EMAILS`, `REPLY_TO_EMAIL` | отправитель, получатели уведомлений и адрес для ответов клиентов |
+| `MANAGER_MAILBOX_URL` | ссылка из push о заявке в веб-почту (иначе домен из `MANAGER_NOTIFY_EMAILS`) |
 | `EMAIL_*` | SMTP-отправка (Gmail: `smtp.gmail.com:587`, TLS + App Password) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push (см. `generate_vapid_keys`) |
 

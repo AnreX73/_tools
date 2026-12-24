@@ -9,7 +9,6 @@ from django.http import Http404, HttpResponse, JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
 from .models import Conversation, PushSubscription
-from .services import can_reply
 from .push import configured
 
 
@@ -67,7 +66,7 @@ def subscribe(request):
         return JsonResponse({"error": "Некорректная push-подписка."}, status=400)
     conversation = None
     user = None
-    if can_reply(request.user):
+    if request.user.is_authenticated and request.user.is_staff:
         user = request.user
     else:
         conversation = Conversation.objects.filter(pk=request.session.get("chat_conversation")).first()

@@ -168,6 +168,9 @@ MEDIA_URL = "/media/"
 
 
 AUTH_USER_MODEL = "users.User"
+# Вход сотрудников — через админку; login_required должен вести туда, а не на
+# несуществующий /accounts/login/.
+LOGIN_URL = "/admin/login/"
 
 LOGOUT_REDIRECT_URL = "shop:index"
 
@@ -237,6 +240,9 @@ DEFAULT_FROM_EMAIL = config(
 )
 # Адреса менеджеров, которым уходят уведомления о новых заявках.
 MANAGER_NOTIFY_EMAILS = config("MANAGER_NOTIFY_EMAILS", default="", cast=Csv())
+# Веб-почта, куда ведёт push-уведомление о новой заявке. Пусто — адрес
+# определяется по домену первого адреса из MANAGER_NOTIFY_EMAILS.
+MANAGER_MAILBOX_URL = config("MANAGER_MAILBOX_URL", default="")
 
 # Адрес для ответов клиентов (Reply-To в письмах о заявке и счёте). Пусто —
 # ответы уходят на email продавца из SellerProfile, как было до переезда на

@@ -23,6 +23,7 @@
 {% endblock %}
 
 {% block userlinks %}
+    <a href="{% url 'shop:index' %}">На сайт</a> /
     {% if perms.chat.reply_conversation %}
         <a href="{% url 'chat:inbox' %}">Чат с клиентами</a> /
     {% endif %}

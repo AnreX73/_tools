@@ -165,7 +165,11 @@ class ChatTests(TransactionTestCase):
         self.assertEqual(conversation.client_label, "client")
 
     def test_operator_http_is_protected(self):
-        self.assertEqual(self.client.get(reverse("chat:inbox")).status_code, 302)
+        response = self.client.get(reverse("chat:inbox"))
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            response["Location"].startswith(f"{reverse('admin:login')}?next=")
+        )
         staff_without_permission = get_user_model().objects.create_user(
             username="staff-no-permission", is_staff=True
         )
@@ -173,6 +177,30 @@ class ChatTests(TransactionTestCase):
         self.assertEqual(self.client.get(reverse("chat:inbox")).status_code, 403)
         self.client.force_login(self.make_user("staff", is_staff=True))
         self.assertEqual(self.client.get(reverse("chat:inbox")).status_code, 200)
+
+    def test_footer_has_staff_entry_and_staff_links(self):
+        response = self.client.get(reverse("shop:index"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Вход для сотрудников")
+        self.assertContains(
+            response, f'href="{reverse("admin:login")}?next='
+        )
+
+        self.client.force_login(self.make_user("footer-staff", is_staff=True))
+        response = self.client.get(reverse("shop:index"))
+        self.assertContains(response, "Админка")
+        self.assertContains(response, "Диалоги")
+        self.assertNotContains(response, "Вход для сотрудников")
+
+    def test_admin_page_links_back_to_site(self):
+        admin = get_user_model().objects.create_superuser(
+            username="site-link-admin", password="test"
+        )
+        self.client.force_login(admin)
+        response = self.client.get(reverse("admin:index"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'href="{reverse("shop:index")}"')
+        self.assertContains(response, "На сайт")
 
     def test_operator_conversation_page_renders(self):
         Message.objects.create(

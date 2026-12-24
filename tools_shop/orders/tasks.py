@@ -3,9 +3,10 @@ orders/tasks.py
 
 Фоновые задачи по заявкам.
 
-* ``notify_managers`` — диспетчер уведомлений менеджерам. Сейчас канал один
-  (email), но новые каналы добавляются внутри этой функции, а вызывающий код
-  не меняется.
+* ``notify_managers`` — диспетчер уведомлений менеджерам: письмо на
+  ``MANAGER_NOTIFY_EMAILS`` и Web Push активным сотрудникам с включёнными
+  уведомлениями. Новые каналы добавляются внутри этой функции, а вызывающий
+  код не меняется.
 * ``send_order_accepted_email`` — подтверждение покупателю.
 * ``generate_and_send_invoice`` — WeasyPrint PDF, письмо с вложением и
   отметка ``sent_at``. Задача идемпотентна: повторный запуск после успешной
@@ -163,6 +164,13 @@ def notify_managers(order: Order | int) -> int:
         recipients,
         fail_silently=False,
     )
+    try:
+        from chat.push import send_order_push
+
+        send_order_push(order.pk)
+    except Exception:
+        # Push не должен ломать письмо и приводить к повторной отправке.
+        logger.exception("notify_managers: не удалось отправить push по заявке %s", order.number)
     return 1
 
 

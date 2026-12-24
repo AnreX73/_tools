@@ -9,12 +9,15 @@ orders/views.py
 from __future__ import annotations
 
 from django.db.models import Prefetch
-from django.shortcuts import get_object_or_404, render
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET
 
 from companies.models import LegalEntity
 from companies.seller import get_seller
 
+from .mailbox import manager_mailbox_url
 from .models import Invoice, Order
 from .statuses import OrderStatus
 
@@ -40,6 +43,18 @@ STATUS_HINTS: dict[str, str] = {
         "Заявка отклонена. Свяжитесь с менеджером, чтобы обсудить детали."
     ),
 }
+
+
+@require_GET
+def mailbox(request):
+    """Переход из push-уведомления о заявке в веб-почту менеджера."""
+    url = manager_mailbox_url()
+    if not url:
+        raise Http404
+    response = redirect(url)
+    response["Cache-Control"] = "no-store"
+    response["X-Robots-Tag"] = "noindex, nofollow"
+    return response
 
 
 @never_cache
