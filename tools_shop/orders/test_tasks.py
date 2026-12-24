@@ -103,11 +103,16 @@ class OrderTaskTests(TestCase):
         message = mail.outbox[0]
         self.assertEqual(message.to, ["manager@example.ru", "sales@example.ru"])
         self.assertIn(order.number, message.subject)
-        self.assertIn(reverse("orders:detail", args=[order.uuid]), message.body)
         self.assertIn(
-            reverse("admin:orders_order_change", args=[order.pk]),
+            f"https://shop.example.ru{reverse('orders:detail', args=[order.uuid])}",
             message.body,
         )
+        self.assertIn(
+            f"https://shop.example.ru"
+            f"{reverse('admin:orders_order_change', args=[order.pk])}",
+            message.body,
+        )
+        self.assertNotIn("localhost", message.body)
 
     def test_notify_managers_accepts_order_object(self):
         order = self.make_order()
@@ -130,6 +135,17 @@ class OrderTaskTests(TestCase):
         self.assertIn("ИНН 7707083893", message.body)
         self.assertIn("https://seller.example.ru", message.body)
         self.assertEqual(message.reply_to, ["seller@example.ru"])
+
+    def test_accepted_email_uses_absolute_public_order_url(self):
+        order = self.make_order()
+        send_order_accepted_email(order.pk)
+
+        body = mail.outbox[0].body
+        self.assertIn(
+            f"https://shop.example.ru{reverse('orders:detail', args=[order.uuid])}",
+            body,
+        )
+        self.assertNotIn("localhost", body)
 
     @override_settings(REPLY_TO_EMAIL="reply@example.ru")
     def test_reply_to_uses_personal_mailbox_setting(self):

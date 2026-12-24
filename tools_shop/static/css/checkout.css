@@ -70,6 +70,14 @@
 .checkout-form textarea { resize: vertical; min-height: 64px; }
 .checkout-form select { cursor: pointer; }
 .checkout-form .help { margin: 5px 0 0; font-size: 13px; }
+.checkout-form .help.inn-autofill-hint {
+    padding: 6px 10px;
+    border-left: 3px solid var(--accent);
+    border-radius: 0 8px 8px 0;
+    background: var(--accent-soft);
+    color: var(--text-2);
+    line-height: 1.4;
+}
 
 .field-with-action { display: flex; align-items: stretch; gap: 8px; }
 .field-with-action input { flex: 1 1 auto; min-width: 0; }

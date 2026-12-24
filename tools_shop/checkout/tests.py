@@ -209,6 +209,14 @@ class CheckoutFormTests(CheckoutTestMixin, TestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("consent", form.errors)
 
+    def test_phone_is_required(self):
+        data = self.payload(idempotency_key=str(uuid4()))
+        data["phone"] = ""
+        form = CheckoutForm(data=data)
+        self.assertFalse(form.is_valid())
+        self.assertIn("phone", form.errors)
+        self.assertIn("Укажите телефон для связи.", form.errors["phone"][0])
+
 
 class PlaceOrderTests(CheckoutTestMixin, TestCase):
     def make_cart(self, mapping: dict | None = None) -> Cart:
@@ -352,6 +360,22 @@ class CheckoutViewTests(CheckoutTestMixin, TestCase):
         self.assertContains(response, 'name="ogrn"')
         key = str(response.context["form"]["idempotency_key"].value())
         self.assertEqual(key, self.client.session["checkout_idempotency_key"])
+
+    def test_inn_is_first_field_with_dadata_autofill_hint(self):
+        self.set_cart()
+        response = self.client.get(FORM_URL)
+        html = response.content.decode()
+
+        self.assertLess(
+            html.index('name="inn"'),
+            html.index('name="legal_form"'),
+        )
+        self.assertLess(
+            html.index('name="inn"'),
+            html.index('name="short_name"'),
+        )
+        self.assertContains(response, "inn-autofill-hint")
+        self.assertContains(response, "через сервис DaData")
 
     def test_get_shows_seller_and_legal_links(self):
         SellerProfile.objects.create(

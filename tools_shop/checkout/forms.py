@@ -111,7 +111,10 @@ class CheckoutForm(forms.Form):
                 "hx-sync": "closest form:replace",
             }
         ),
-        help_text="10 цифр для юридического лица, 12 — для ИП.",
+        help_text=(
+            "Введите 10 цифр для юридического лица или 12 для ИП — "
+            "реквизиты организации заполнятся автоматически через сервис DaData."
+        ),
     )
     kpp = DigitsField(
         label="КПП",
@@ -209,7 +212,7 @@ class CheckoutForm(forms.Form):
     phone = forms.CharField(
         label="Телефон",
         max_length=30,
-        required=False,
+        error_messages={"required": "Укажите телефон для связи."},
         widget=forms.TextInput(
             attrs={"autocomplete": "tel", "inputmode": "tel", "placeholder": "+7 ..."}
         ),
