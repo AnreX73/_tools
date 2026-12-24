@@ -21,11 +21,15 @@ from django.template.loader import render_to_string
 from companies.models import LegalEntity
 from companies.seller import get_seller, is_seller_configured
 
-from .models import Invoice
+from .models import Invoice, Order
 
 
 class InvoicePDFError(Exception):
     """PDF счёта сформировать не удалось."""
+
+
+class OrderPDFError(Exception):
+    """PDF заявки сформировать не удалось."""
 
 
 def _html_class():
@@ -42,6 +46,80 @@ def _html_class():
 
 def _legal_form_label(value: str) -> str:
     return dict(LegalEntity.LegalForm.choices).get(str(value or ""), str(value or ""))
+
+
+def _write_pdf(html: str, error_cls, error_message: str) -> bytes:
+    """Рендер HTML в PDF; ошибки WeasyPrint/системных библиотек — в понятную."""
+    try:
+        html_class = _html_class()
+        return html_class(
+            string=html,
+            base_url=str(settings.BASE_DIR),
+        ).write_pdf()
+    except Exception as exc:  # noqa: BLE001 - наружу нужна понятная ошибка
+        raise error_cls(error_message) from exc
+
+
+def _buyer_requisites(order: Order) -> dict[str, str]:
+    """
+    Реквизиты покупателя для документов по заявке.
+
+    Снимок заявки важнее карточки организации: в нём то, что покупатель указал
+    при оформлении. Если в снимке поля нет, подставляем значение из карточки.
+    """
+    snapshot = order.requisites_snapshot or {}
+    company = order.company
+    return {
+        "short_name": str(snapshot.get("short_name") or company.short_name or ""),
+        "full_name": str(snapshot.get("full_name") or company.full_name or ""),
+        "legal_form": str(snapshot.get("legal_form") or company.legal_form or ""),
+        "inn": str(snapshot.get("inn") or company.inn or ""),
+        "kpp": str(snapshot.get("kpp") or company.kpp or ""),
+        "ogrn": str(company.ogrn or ""),
+        "legal_address": str(
+            snapshot.get("legal_address") or company.legal_address or ""
+        ),
+        "bank_name": str(snapshot.get("bank_name") or company.bank_name or ""),
+        "bik": str(snapshot.get("bik") or company.bik or ""),
+        "correspondent_account": str(
+            snapshot.get("correspondent_account")
+            or company.correspondent_account
+            or ""
+        ),
+        "checking_account": str(
+            snapshot.get("checking_account") or company.checking_account or ""
+        ),
+    }
+
+
+def render_order_pdf(order: Order) -> bytes:
+    """
+    Возвращает PDF заявки как bytes.
+
+    Заявка — внутренний документ для менеджера: реквизиты и контакты
+    покупателя, доставка, состав и итог. Статусы, счёт и оплата в него не
+    попадают. Шапка продавца выводится, только если профиль заполнен:
+    отсутствие реквизитов продавца не мешает выгрузить заявку.
+    """
+    seller = get_seller()
+    buyer = _buyer_requisites(order)
+
+    html = render_to_string(
+        "orders/order_pdf.html",
+        {
+            "order": order,
+            "seller": seller,
+            "seller_configured": is_seller_configured(seller),
+            "buyer": buyer,
+            "buyer_legal_form": _legal_form_label(buyer["legal_form"]),
+        },
+    )
+    return _write_pdf(
+        html,
+        OrderPDFError,
+        "Не удалось сформировать PDF заявки. Проверьте установку "
+        "WeasyPrint и системных библиотек Pango/GTK.",
+    )
 
 
 def render_invoice_pdf(invoice: Invoice) -> bytes:
@@ -75,14 +153,9 @@ def render_invoice_pdf(invoice: Invoice) -> bytes:
         },
     )
 
-    try:
-        html_class = _html_class()
-        return html_class(
-            string=html,
-            base_url=str(settings.BASE_DIR),
-        ).write_pdf()
-    except Exception as exc:  # noqa: BLE001 - наружу нужна понятная ошибка
-        raise InvoicePDFError(
-            "Не удалось сформировать PDF счёта. Проверьте установку "
-            "WeasyPrint и системных библиотек Pango/GTK."
-        ) from exc
+    return _write_pdf(
+        html,
+        InvoicePDFError,
+        "Не удалось сформировать PDF счёта. Проверьте установку "
+        "WeasyPrint и системных библиотек Pango/GTK.",
+    )

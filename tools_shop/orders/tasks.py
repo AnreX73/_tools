@@ -175,7 +175,12 @@ def notify_managers(order: Order | int) -> int:
 
 
 def send_order_accepted_email(order_id: int) -> int:
-    """Письмо покупателю: заявка принята. Возвращает число писем."""
+    """
+    Письмо покупателю: заявка получена.
+
+    Статусы и счёт в письме не упоминаются: менеджер обрабатывает заявку
+    вручную и связывается с покупателем сам. Возвращает число писем.
+    """
     order = _load_order(order_id)
     if order is None:
         logger.warning("send_order_accepted_email: заявка %s не найдена", order_id)
@@ -184,22 +189,29 @@ def send_order_accepted_email(order_id: int) -> int:
         logger.info("send_order_accepted_email: у заявки %s нет email", order.number)
         return 0
 
+    greeting = (
+        f"Здравствуйте, {order.contact_name}!"
+        if order.contact_name
+        else "Здравствуйте!"
+    )
+    items = "\n".join(
+        f"— {item.name} ({item.sku}): {item.qty} × {item.price} = {item.line_total}"
+        for item in order.items.all()
+    )
     body = (
-        f"Здравствуйте!\n\n"
-        f"Ваша заявка № {order.number} принята.\n"
-        f"Менеджер проверит наличие товара и пришлёт счёт на этот адрес.\n\n"
-        f"Состав заявки:\n"
-        + "\n".join(
-            f"— {item.name} ({item.sku}): {item.qty} × {item.price} = {item.line_total}"
-            for item in order.items.all()
-        )
-        + f"\n\nИтого: {order.items_total}\n"
-        f"Статус заявки: {_public_order_url(order)}\n\n"
+        f"{greeting}\n\n"
+        f"Благодарим за обращение. Ваша заявка № {order.number} "
+        f"от {order.created_at:%d.%m.%Y} получена.\n\n"
+        f"Менеджер свяжется с вами в ближайшее время, чтобы подтвердить "
+        f"наличие товара, сроки и условия поставки.\n\n"
+        f"Состав заявки:\n{items}\n\n"
+        f"Итого: {order.items_total} руб.\n\n"
+        f"Посмотреть заявку: {_public_order_url(order)}\n\n"
         f"Если вы не оформляли заявку, просто проигнорируйте это письмо.\n"
         + _seller_signature()
     )
     message = EmailMessage(
-        f"Заявка {order.number} принята",
+        f"Заявка № {order.number} получена",
         body,
         settings.DEFAULT_FROM_EMAIL,
         [order.contact_email],

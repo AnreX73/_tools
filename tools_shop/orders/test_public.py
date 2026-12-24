@@ -101,7 +101,16 @@ class PublicOrderPageTests(TestCase):
         self.assertContains(response, "300")
         self.assertContains(response, "Продавец")
         self.assertContains(response, "ООО «Публичный продавец»")
-        self.assertContains(response, "ИНН 7707083893")
+        self.assertContains(response, "ИНН / КПП")
+        self.assertContains(response, "7707083893")
+
+    def test_new_order_hint_does_not_promise_invoice(self):
+        order = self.make_order()
+        response = self.client.get(reverse("orders:detail", args=[order.uuid]))
+
+        self.assertContains(response, "Менеджер свяжется с вами")
+        self.assertNotContains(response, "пришлёт счёт")
+        self.assertNotContains(response, "Статус заявки:")
 
     def test_internal_comment_is_not_exposed(self):
         order = self.make_order(comment="Секретный комментарий менеджера")

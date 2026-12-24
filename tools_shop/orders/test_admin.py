@@ -11,6 +11,7 @@ from unittest import mock
 from uuid import uuid4
 
 from django.contrib import admin
+from django.contrib.auth.models import Permission
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 
@@ -21,6 +22,7 @@ from users.models import User
 
 from .admin import OrderItemInline
 from .models import Invoice, Order, OrderItem
+from .pdf import OrderPDFError
 from .services import approve_order
 from .statuses import OrderStatus
 
@@ -204,6 +206,129 @@ class OrderAdminActionsTests(AdminTestMixin, TestCase):
             response,
             reverse("admin:orders_invoice_preview", args=[invoice.pk]),
         )
+
+
+class OrderPDFAdminTests(AdminTestMixin, TestCase):
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def pdf_url(self, order):
+        return reverse("admin:orders_order_pdf", args=[order.pk])
+
+    def test_pdf_link_is_shown_in_order_card(self):
+        order = self.make_order()
+        response = self.client.get(
+            reverse("admin:orders_order_change", args=[order.pk])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.pdf_url(order))
+        self.assertContains(response, "Выгрузить заявку в PDF")
+
+    def test_export_pdf_changes_new_order_to_in_review(self):
+        order = self.make_order(status=OrderStatus.NEW)
+
+        with mock.patch(
+            "orders.admin.render_order_pdf", return_value=b"%PDF-1.4 order"
+        ) as render:
+            response = self.client.get(self.pdf_url(order))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(
+            response["Content-Disposition"],
+            f'attachment; filename="zayavka-{order.pk}.pdf"',
+        )
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertIn("private", response["Cache-Control"])
+        self.assertEqual(response.content, b"%PDF-1.4 order")
+        render.assert_called_once()
+
+        order.refresh_from_db()
+        self.assertEqual(order.status, OrderStatus.REVIEW)
+        log = order.status_log.order_by("-pk").first()
+        self.assertEqual(log.from_status, OrderStatus.NEW)
+        self.assertEqual(log.to_status, OrderStatus.REVIEW)
+        self.assertEqual(log.changed_by, self.user)
+        self.assertIn("PDF", log.comment)
+
+    def test_repeat_export_keeps_status_and_does_not_add_log(self):
+        order = self.make_order(status=OrderStatus.REVIEW)
+        logs_before = order.status_log.count()
+
+        with mock.patch(
+            "orders.admin.render_order_pdf", return_value=b"%PDF-1.4 order"
+        ):
+            response = self.client.get(self.pdf_url(order))
+
+        self.assertEqual(response.status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.status, OrderStatus.REVIEW)
+        self.assertEqual(order.status_log.count(), logs_before)
+
+    def test_export_pdf_from_invoiced_order_keeps_status(self):
+        order = self.make_order(status=OrderStatus.REVIEW)
+        approve_order(order, enqueue=False)
+        order.refresh_from_db()
+        logs_before = order.status_log.count()
+
+        with mock.patch(
+            "orders.admin.render_order_pdf", return_value=b"%PDF-1.4 order"
+        ):
+            response = self.client.get(self.pdf_url(order))
+
+        self.assertEqual(response.status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.status, OrderStatus.INVOICED)
+        self.assertEqual(order.status_log.count(), logs_before)
+
+    def test_pdf_error_keeps_status_and_redirects_to_order(self):
+        order = self.make_order(status=OrderStatus.NEW)
+
+        with mock.patch(
+            "orders.admin.render_order_pdf",
+            side_effect=OrderPDFError("PDF broken"),
+        ):
+            response = self.client.get(self.pdf_url(order), follow=True)
+
+        self.assertRedirects(
+            response, reverse("admin:orders_order_change", args=[order.pk])
+        )
+        self.assertContains(response, "PDF broken")
+        order.refresh_from_db()
+        self.assertEqual(order.status, OrderStatus.NEW)
+        self.assertFalse(order.status_log.filter(to_status=OrderStatus.REVIEW).exists())
+
+    def test_pdf_requires_change_permission(self):
+        order = self.make_order(status=OrderStatus.NEW)
+        staff = User.objects.create_user(
+            username="viewer", password="secret123", is_staff=True
+        )
+        staff.user_permissions.add(Permission.objects.get(codename="view_order"))
+        self.client.force_login(staff)
+
+        with mock.patch("orders.admin.render_order_pdf") as render:
+            response = self.client.get(self.pdf_url(order))
+
+        self.assertEqual(response.status_code, 403)
+        render.assert_not_called()
+        order.refresh_from_db()
+        self.assertEqual(order.status, OrderStatus.NEW)
+
+    def test_anonymous_is_redirected_to_admin_login(self):
+        order = self.make_order()
+        self.client.logout()
+
+        response = self.client.get(self.pdf_url(order))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/admin/login/", response["Location"])
+
+    def test_unknown_order_returns_404(self):
+        response = self.client.get(
+            reverse("admin:orders_order_pdf", args=[999_999])
+        )
+        self.assertEqual(response.status_code, 404)
 
 
 class OrderInlineTests(AdminTestMixin, TestCase):

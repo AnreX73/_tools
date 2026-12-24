@@ -34,7 +34,12 @@ from .models import (
     OrderItem,
     OrderStatusLog,
 )
-from .pdf import InvoicePDFError, render_invoice_pdf
+from .pdf import (
+    InvoicePDFError,
+    OrderPDFError,
+    render_invoice_pdf,
+    render_order_pdf,
+)
 from .services import approve_order, reissue_invoice as reissue_invoice_service
 from .statuses import OrderStatus, can_transition
 
@@ -189,6 +194,7 @@ class OrderAdmin(admin.ModelAdmin):
         "company",
         "user",
         "status",
+        "order_pdf_link",
         "idempotency_key",
         "consent_at",
         "requisites_snapshot",
@@ -204,6 +210,7 @@ class OrderAdmin(admin.ModelAdmin):
                     "number",
                     "uuid",
                     "status",
+                    "order_pdf_link",
                     "created_at",
                     "updated_at",
                 )
@@ -261,6 +268,17 @@ class OrderAdmin(admin.ModelAdmin):
     def total(self, obj):
         return f"{obj.items_total} руб."
 
+    @admin.display(description="PDF заявки")
+    def order_pdf_link(self, obj):
+        """Кнопка выгрузки заявки в PDF в карточке заявки."""
+        if not obj or not obj.pk:
+            return "—"
+        url = reverse("admin:orders_order_pdf", args=[obj.pk])
+        return format_html(
+            '<a class="button" href="{}">Выгрузить заявку в PDF</a>',
+            url,
+        )
+
     @admin.display(description="Счёт")
     def invoice_state(self, obj):
         invoice = next(
@@ -284,12 +302,67 @@ class OrderAdmin(admin.ModelAdmin):
     def get_urls(self):
         custom = [
             path(
+                "<int:pk>/pdf/",
+                self.admin_site.admin_view(self.order_pdf_view),
+                name="orders_order_pdf",
+            ),
+            path(
                 "reject/",
                 self.admin_site.admin_view(self.reject_view),
                 name="orders_order_reject",
             ),
         ]
         return custom + super().get_urls()
+
+    def order_pdf_view(self, request, pk):
+        """
+        Выгрузка заявки в PDF. Успешная выгрузка новой заявки переводит её
+        в работу (``new`` → ``review``); из остальных статусов — только PDF.
+        """
+        order = get_object_or_404(
+            Order.objects.select_related("company").prefetch_related("items"),
+            pk=pk,
+        )
+        if not self.has_change_permission(request, order):
+            raise PermissionDenied
+
+        try:
+            pdf_bytes = render_order_pdf(order)
+        except OrderPDFError as exc:
+            self.message_user(request, str(exc), messages.ERROR)
+            return HttpResponseRedirect(
+                reverse("admin:orders_order_change", args=[order.pk])
+            )
+        except Exception:  # noqa: BLE001 - не показываем менеджеру traceback
+            logger.exception("Не удалось сформировать PDF заявки %s", order.pk)
+            self.message_user(
+                request,
+                "Не удалось сформировать PDF заявки. Подробности в журнале.",
+                messages.ERROR,
+            )
+            return HttpResponseRedirect(
+                reverse("admin:orders_order_change", args=[order.pk])
+            )
+
+        if order.status == OrderStatus.NEW:
+            try:
+                order.transition_to(
+                    OrderStatus.REVIEW,
+                    by=request.user,
+                    comment="Взято в работу: заявка выгружена в PDF",
+                )
+            except InvalidTransition:
+                logger.warning(
+                    "Не удалось перевести заявку %s в работу при выгрузке PDF",
+                    order.number,
+                )
+
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        response["Content-Disposition"] = (
+            f'attachment; filename="zayavka-{order.pk}.pdf"'
+        )
+        response["Cache-Control"] = "private, no-store"
+        return response
 
     # ---- actions ----------------------------------------------------------
     @admin.action(description="Взять в работу")

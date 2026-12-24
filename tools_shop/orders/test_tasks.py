@@ -141,7 +141,30 @@ class OrderTaskTests(TestCase):
         sent = send_order_accepted_email(order.pk)
         self.assertEqual(sent, 1)
         self.assertEqual(mail.outbox[0].to, ["buyer@example.ru"])
-        self.assertIn("принята", mail.outbox[0].subject.lower())
+        self.assertEqual(mail.outbox[0].subject, f"Заявка № {order.number} получена")
+
+    def test_accepted_email_text_does_not_promise_invoice_or_status(self):
+        order = self.make_order()
+        send_order_accepted_email(order.pk)
+
+        body = mail.outbox[0].body
+        self.assertIn("Здравствуйте, Иван Петров!", body)
+        self.assertIn(f"Ваша заявка № {order.number}", body)
+        self.assertIn("получена", body)
+        self.assertIn("Менеджер свяжется с вами", body)
+        self.assertIn("Состав заявки:", body)
+        self.assertIn("Итого: 400.00 руб.", body)
+        self.assertIn("Посмотреть заявку:", body)
+        self.assertNotIn("пришлёт счёт", body)
+        self.assertNotIn("Статус заявки", body)
+
+    def test_accepted_email_greeting_without_contact_name(self):
+        order = self.make_order()
+        order.contact_name = ""
+        order.save(update_fields=["contact_name"])
+        send_order_accepted_email(order.pk)
+
+        self.assertTrue(mail.outbox[0].body.startswith("Здравствуйте!\n\n"))
 
     def test_accepted_email_contains_seller_signature(self):
         order = self.make_order()

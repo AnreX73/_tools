@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <title>Заявка № {{ order.number }} от {{ order.created_at|date:"d.m.Y" }}</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 16mm 15mm 14mm;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            color: #1f2933;
+            font-family: "DejaVu Sans", Arial, sans-serif;
+            font-size: 10pt;
+            line-height: 1.35;
+        }
+        .muted { color: #5b6770; }
+        .small { font-size: 8.5pt; }
+        .top {
+            display: flex;
+            justify-content: space-between;
+            gap: 18mm;
+            border-bottom: 1.5pt solid #24343d;
+            padding-bottom: 5mm;
+        }
+        .seller { max-width: 112mm; }
+        .seller-name {
+            margin: 0 0 2mm;
+            font-size: 15pt;
+            font-weight: 700;
+            color: #16232b;
+        }
+        .seller-line { margin: 1mm 0; }
+        .doc {
+            margin-left: auto;
+            min-width: 58mm;
+            text-align: right;
+        }
+        .doc-title {
+            margin: 0;
+            font-size: 18pt;
+            font-weight: 700;
+            color: #16232b;
+        }
+        .doc-number {
+            margin-top: 2mm;
+            font-size: 11pt;
+            font-weight: 700;
+        }
+        h2 {
+            margin: 7mm 0 2.5mm;
+            font-size: 11pt;
+            text-transform: uppercase;
+            letter-spacing: .04em;
+            color: #314650;
+        }
+        .party {
+            border: .6pt solid #c8d1d6;
+            border-radius: 2mm;
+            padding: 3.5mm 4mm;
+        }
+        .parties {
+            display: flex;
+            gap: 10mm;
+            margin-top: 3mm;
+        }
+        .parties .party { flex: 1; }
+        .party h3 {
+            margin: 0 0 2mm;
+            font-size: 9pt;
+            text-transform: uppercase;
+            letter-spacing: .04em;
+            color: #5b6770;
+        }
+        .party p { margin: 1mm 0; }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 3mm;
+        }
+        th, td {
+            border: .6pt solid #c8d1d6;
+            padding: 2.2mm 2.5mm;
+            vertical-align: top;
+        }
+        th {
+            background: #edf1f3;
+            font-size: 8.5pt;
+            text-align: left;
+            color: #314650;
+        }
+        td.num, th.num { text-align: right; white-space: nowrap; }
+        td.center, th.center { text-align: center; }
+        .total-row td {
+            font-weight: 700;
+            background: #f6f8f9;
+        }
+        .total-label { text-align: right; }
+        .footer {
+            margin-top: 8mm;
+            color: #5b6770;
+            font-size: 8pt;
+        }
+    </style>
+</head>
+<body>
+    <div class="top">
+        {% if seller_configured %}
+            <div class="seller">
+                <p class="seller-name">{{ seller.short_name }}</p>
+                {% if seller.full_name %}<p class="seller-line">{{ seller.full_name }}</p>{% endif %}
+                <p class="seller-line">
+                    ИНН {{ seller.inn }}{% if seller.kpp %} / КПП {{ seller.kpp }}{% endif %}{% if seller.ogrn %} / ОГРН {{ seller.ogrn }}{% endif %}
+                </p>
+                {% if seller.legal_address %}<p class="seller-line">{{ seller.legal_address }}</p>{% endif %}
+                <p class="seller-line small muted">
+                    {% if seller.phone %}Тел.: {{ seller.phone }}{% endif %}
+                    {% if seller.email %}{% if seller.phone %} · {% endif %}Email: {{ seller.email }}{% endif %}
+                    {% if seller.website %}{% if seller.phone or seller.email %} · {% endif %}{{ seller.website }}{% endif %}
+                </p>
+            </div>
+        {% endif %}
+        <div class="doc">
+            <p class="doc-title">Заявка</p>
+            <p class="doc-number">№ {{ order.number }}</p>
+            <p class="muted">от {{ order.created_at|date:"d.m.Y" }}</p>
+        </div>
+    </div>
+
+    <h2>Покупатель</h2>
+    <div class="party">
+        <p><strong>{{ buyer.short_name|default:"—" }}</strong></p>
+        {% if buyer.full_name %}<p class="small">{{ buyer.full_name }}</p>{% endif %}
+        <p class="small">
+            {% if buyer_legal_form %}{{ buyer_legal_form }} · {% endif %}ИНН {{ buyer.inn|default:"—" }}{% if buyer.kpp %} / КПП {{ buyer.kpp }}{% endif %}{% if buyer.ogrn %} / ОГРН {{ buyer.ogrn }}{% endif %}
+        </p>
+        {% if buyer.legal_address %}
+            <p class="small">Юридический адрес: {{ buyer.legal_address }}</p>
+        {% endif %}
+        {% if buyer.bank_name or buyer.checking_account %}
+            <p class="small">
+                Банк: {{ buyer.bank_name|default:"—" }}{% if buyer.bik %}, БИК {{ buyer.bik }}{% endif %}
+            </p>
+            {% if buyer.correspondent_account %}
+                <p class="small">К/с: {{ buyer.correspondent_account }}</p>
+            {% endif %}
+            {% if buyer.checking_account %}
+                <p class="small">Р/с: {{ buyer.checking_account }}</p>
+            {% endif %}
+        {% endif %}
+    </div>
+
+    <h2>Контакты и доставка</h2>
+    <div class="parties">
+        <div class="party">
+            <h3>Контакты</h3>
+            <p><span class="muted">Контактное лицо:</span> {{ order.contact_name }}</p>
+            <p><span class="muted">Email:</span> {{ order.contact_email }}</p>
+            {% if order.contact_phone %}
+                <p><span class="muted">Телефон:</span> {{ order.contact_phone }}</p>
+            {% endif %}
+        </div>
+        <div class="party">
+            <h3>Доставка</h3>
+            <p><span class="muted">Адрес доставки:</span> {{ order.delivery_address|linebreaksbr }}</p>
+            {% if order.comment %}
+                <p><span class="muted">Комментарий:</span> {{ order.comment|linebreaksbr }}</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <h2>Состав заявки</h2>
+    <table>
+        <thead>
+            <tr>
+                <th class="center" style="width: 10mm;">№</th>
+                <th>Наименование</th>
+                <th style="width: 28mm;">Артикул</th>
+                <th class="num" style="width: 16mm;">Кол-во</th>
+                <th class="num" style="width: 26mm;">Цена, руб.</th>
+                <th class="num" style="width: 30mm;">Сумма, руб.</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in order.items.all %}
+                <tr>
+                    <td class="center">{{ forloop.counter }}</td>
+                    <td>{{ item.name }}</td>
+                    <td>{{ item.sku }}</td>
+                    <td class="num">{{ item.qty }}</td>
+                    <td class="num">{{ item.price|floatformat:2 }}</td>
+                    <td class="num">{{ item.line_total|floatformat:2 }}</td>
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="6" class="center muted">Позиции не указаны.</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+        <tfoot>
+            <tr class="total-row">
+                <td colspan="5" class="total-label">Итого:</td>
+                <td class="num">{{ order.items_total|floatformat:2 }}</td>
+            </tr>
+        </tfoot>
+    </table>
+
+    <div class="footer">
+        Заявка № {{ order.number }} · сформирована {% now "d.m.Y H:i" %}.
+    </div>
+</body>
+</html>

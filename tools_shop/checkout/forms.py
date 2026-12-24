@@ -207,7 +207,7 @@ class CheckoutForm(forms.Form):
         widget=forms.EmailInput(
             attrs={"autocomplete": "email", "inputmode": "email"}
         ),
-        help_text="На этот адрес менеджер пришлёт счёт.",
+        help_text="На этот адрес придёт подтверждение заявки.",
     )
     phone = forms.CharField(
         label="Телефон",
