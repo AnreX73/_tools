@@ -437,6 +437,14 @@ class PopupNoticeTestCase(TestCase):
         self.assertContains(response, f'data-popup-id="{popup.pk}"')
         self.assertContains(response, 'href="/catalog/"')
 
+    def test_missing_popup_image_file_is_not_rendered(self):
+        popup = PopupNotice.objects.create(
+            title="Акция", image="popups/2026/10/missing.png", is_active=True,
+        )
+        response = self.client.get("/")
+        self.assertContains(response, f'data-popup-id="{popup.pk}"')
+        self.assertNotContains(response, "missing.png")
+
     def test_admin_deactivates_previous_active_popup(self):
         first = PopupNotice.objects.create(title="Первое", is_active=True)
         user = get_user_model().objects.create_superuser(

@@ -30,10 +30,14 @@ self.addEventListener('notificationclick', (event) => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const client = windows.find((item) => item.url.startsWith(self.location.origin + '/'));
     if (client) {
-      await client.navigate(target.href);
-      await client.focus();
-    } else {
-      await self.clients.openWindow(target.href);
+      try {
+        await client.navigate(target.href);
+        await client.focus();
+        return;
+      } catch {
+        // Fall through and open a new window.
+      }
     }
+    await self.clients.openWindow(target.href);
   })());
 });

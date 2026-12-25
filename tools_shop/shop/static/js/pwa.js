@@ -1,21 +1,48 @@
 (function () {
   'use strict';
+
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const secure = window.isSecureContext;
+  const hasServiceWorker = 'serviceWorker' in navigator;
+  const hasPush = 'PushManager' in window && 'Notification' in window;
+
+  async function registerWorker() {
+    if (!secure || !hasServiceWorker) return null;
+    // Retire the worker from the initial draft, whose scope was /static/js/.
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    for (const item of registrations) {
+      if (item.scope === location.origin + '/static/js/') await item.unregister();
+    }
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    return navigator.serviceWorker.ready;
+  }
+
+  // Регистрируем service worker всегда, когда браузер это позволяет:
+  // он нужен не только для push, но и для установленной PWA.
+  const registrationPromise = registerWorker().catch(() => null);
+
   const button = document.getElementById('push-toggle');
   const status = document.getElementById('push-status');
   if (!button || !status) return;
-  const supported = window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-  if (!supported) {
-    status.textContent = /iPad|iPhone|iPod/.test(navigator.userAgent)
-      ? 'Для уведомлений добавьте сайт на экран «Домой» через меню «Поделиться» (iOS 16.4+).'
-      : 'Уведомления доступны в поддерживаемом браузере по HTTPS.';
-    return;
-  }
+
   let registration;
   let active = false;
   let publicKey;
   const csrf = () => document.querySelector('[name=csrfmiddlewaretoken]')?.value;
   const paint = () => {
     button.textContent = active ? 'Выключить уведомления' : 'Включить уведомления';
+  };
+  const explainUnavailable = () => {
+    if (!secure) {
+      status.textContent = 'Уведомления работают только по HTTPS. Откройте сайт по адресу https://' + location.host + '/.';
+    } else if (!hasServiceWorker) {
+      status.textContent = 'Этот браузер не поддерживает service worker и уведомления.';
+    } else if (isIOS) {
+      status.textContent = 'Для уведомлений добавьте сайт на экран «Домой» через меню «Поделиться» (iOS 16.4+).';
+    } else {
+      status.textContent = 'Уведомления доступны в поддерживаемом браузере по HTTPS.';
+    }
   };
   async function post(url, body) {
     const response = await fetch(url, {
@@ -34,14 +61,16 @@
     paint();
   }
   async function init() {
+    registration = await registrationPromise;
+    if (!secure || !hasServiceWorker || !hasPush) {
+      explainUnavailable();
+      return;
+    }
+    if (!registration) {
+      status.textContent = 'Не удалось зарегистрировать service worker. Обновите страницу.';
+      return;
+    }
     try {
-      // Retire the worker from the initial draft, whose scope was /static/js/.
-      const registrations = await navigator.serviceWorker.getRegistrations();
-      for (const item of registrations) {
-        if (item.scope === location.origin + '/static/js/') await item.unregister();
-      }
-      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-      registration = await navigator.serviceWorker.ready;
       const response = await fetch('/chat/push/vapid-public-key/');
       if (!response.ok) throw new Error('Не удалось загрузить настройки уведомлений.');
       const config = await response.json();

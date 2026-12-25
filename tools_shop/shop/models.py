@@ -639,7 +639,17 @@ class PopupNotice(models.Model):
     @property
     def is_empty(self):
         """Полностью пустое окно показывать не нужно."""
-        return not (self.title or self.text or self.image)
+        return not (self.title or self.text or self.has_image)
+
+    @property
+    def has_image(self):
+        """Есть ли файл картинки в хранилище (путь в БД мог остаться без файла)."""
+        if not self.image:
+            return False
+        try:
+            return self.image.storage.exists(self.image.name)
+        except OSError:
+            return False
 
     @classmethod
     def deactivate_others(cls, keep_pk=None):

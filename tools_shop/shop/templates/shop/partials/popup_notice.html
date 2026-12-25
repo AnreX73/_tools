@@ -6,7 +6,7 @@
     <button type="button" class="site-popup-close" aria-label="Закрыть" data-popup-close>&times;</button>
     <div class="site-popup-body">
         {% if popup_notice.title %}<h2 id="site-popup-title" class="site-popup-title">{{ popup_notice.title }}</h2>{% endif %}
-        {% if popup_notice.image %}<img class="site-popup-image" src="{{ popup_notice.image.url }}" alt="" loading="lazy" decoding="async">{% endif %}
+        {% if popup_notice.has_image %}<img class="site-popup-image" src="{{ popup_notice.image.url }}" alt="" loading="lazy" decoding="async">{% endif %}
         {% if popup_notice.text %}<div id="site-popup-text" class="site-popup-text">{{ popup_notice.text|linebreaksbr }}</div>{% endif %}
         {% if popup_notice.button_text %}
             <div class="site-popup-actions">

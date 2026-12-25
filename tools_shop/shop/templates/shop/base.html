@@ -26,11 +26,16 @@
         };
     </script>
     <title>{% block title %}{{ title }}{% endblock %}</title>
+    <link rel="icon" type="image/x-icon" href="{% static 'shop/images/favicon.ico' %}">
     <link rel="shortcut icon" type="image/png" href="{% static 'shop/images/favicon-32x32.png' %}" sizes="32x32">
     <link rel="manifest" href="{% static 'manifest.json' %}">
     <meta name="theme-color" content="#2563eb">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="ТУЛЗ СЕРВИС">
     <meta name="csrf-token" content="{{ csrf_token }}">
-    <link rel="apple-touch-icon" href="{% static 'shop/images/pwa-180.png' %}">
+    <link rel="apple-touch-icon" sizes="180x180" href="{% static 'shop/images/pwa-180.png' %}">
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
     <link rel="stylesheet" href="{% static 'chat/css/chat.css' %}">
     <link rel="stylesheet" href="{% static 'css/cart.css' %}">
@@ -49,12 +54,12 @@
     <header class="site-header">
         <div class="container header-inner">
             <a class="logo" href="{% url 'shop:index' %}">
-                <img id="site-logo" class="logo-img" alt="Магазин инструментов" width="512" height="333" decoding="async"
+                <img id="site-logo" class="logo-img" alt="Магазин инструментов" width="422" height="144" decoding="async"
                      data-src-light="{% static 'shop/images/tools_logo.png' %}"
                      data-src-dark="{% static 'shop/images/logo_dark_header.png' %}">
                 <script>window.setSiteLogo();</script>
                 <noscript><img class="logo-img" src="{% static 'shop/images/tools_logo.png' %}"
-                     alt="Магазин инструментов" width="512" height="333"></noscript>
+                     alt="Магазин инструментов" width="422" height="144"></noscript>
             </a>
             <form class="site-search" role="search" action="{% url 'shop:search' %}" method="get"
                   x-data="searchBox" @submit="submit($event)"

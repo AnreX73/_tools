@@ -927,7 +927,7 @@ class PopupNoticeAdmin(admin.ModelAdmin):
 
     @admin.display(description="Предпросмотр")
     def image_preview(self, obj):
-        if obj and obj.image:
+        if obj and obj.has_image:
             return format_html(
                 '<img src="{}" alt="" style="max-width:360px;height:auto;border-radius:10px">',
                 obj.image.url,

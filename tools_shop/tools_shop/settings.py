@@ -337,8 +337,19 @@ SESSION_COOKIE_AGE = 60 * 60 * 24 * 90  # 90 дней
 
 # CSRF_COOKIE_NAME = "csrftoken_hairshop"
 
-# SESSION_COOKIE_SECURE = True  # Включить на деплое, чтобы куки передавались только по HTTPS
-# CSRF_COOKIE_SECURE = True  # Включить на деплое, чтобы куки передавались только по HTTPS
+# ---- HTTPS и куки ----------------------------------------------------------
+# На сервере DEBUG=False: NPM/nginx редиректят HTTP→HTTPS, Django страхует
+# редирект и выставляет HSTS. В локальной разработке (DEBUG=True) всё выключено.
+SECURE_SSL_REDIRECT = config("SECURE_SSL_REDIRECT", default=not DEBUG, cast=bool)
+SECURE_HSTS_SECONDS = config(
+    "SECURE_HSTS_SECONDS", default=0 if DEBUG else 31536000, cast=int
+)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = config(
+    "SECURE_HSTS_INCLUDE_SUBDOMAINS", default=False, cast=bool
+)
+SECURE_HSTS_PRELOAD = config("SECURE_HSTS_PRELOAD", default=False, cast=bool)
+SESSION_COOKIE_SECURE = config("SESSION_COOKIE_SECURE", default=not DEBUG, cast=bool)
+CSRF_COOKIE_SECURE = config("CSRF_COOKIE_SECURE", default=not DEBUG, cast=bool)
 # Web Push: use one persistent VAPID key pair for all deployments.
 VAPID_PUBLIC_KEY = config("VAPID_PUBLIC_KEY", default="")
 VAPID_PRIVATE_KEY = config("VAPID_PRIVATE_KEY", default="")
